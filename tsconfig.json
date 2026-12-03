@@ -6,7 +6,6 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": true,
-    "noEmit": true,
     "isolatedModules": true,
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
@@ -19,6 +18,6 @@
     },
     "types": ["vitest/globals", "node"]
   },
-  "include": ["src/**/*", "vitest.config.ts"],
+  "include": ["src/ui/**/*", "src/resolvers/**/*", "src/test/**/*", "vitest.config.ts"],
   "exclude": ["node_modules", "dist", "build"]
 }

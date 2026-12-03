@@ -1,2 +1,2 @@
-export { useRiskSnapshot, useRiskFilters } from './useRiskSnapshot';
+export { useRiskSnapshot } from './useRiskSnapshot';
 export { useDismissRisk } from './useDismissRisk';

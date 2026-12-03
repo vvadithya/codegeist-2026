@@ -10,30 +10,22 @@ Codegeist 2026 submission — Atlassian Forge app that correlates Jira, Confluen
 - **8 Heuristic Risk Rules**: Deployment drift, stale specs, orphaned dependencies, missing runbooks, SPOF, blocked paths, scope creep, untested integrations
 - **Teamwork Graph Integration**: Cross-project dependency edges as primary risk signals
 
-## Quick Start
+## Run the mock dashboard in Jira
+
+Use an up-to-date Node.js 22 and the Forge CLI. From the repository root, run `forge login` and set `app.id` in `manifest.yml` to the shared app ID. The app owner needs to add you as a contributor. For a separate personal sandbox app, run `forge register` after login to create its own ID. Replace `your-site.atlassian.net` below with your Jira development site.
 
 ```bash
-# Install dependencies
-cd src && npm ci
-
-# Run tests
-npm test
-
-# Typecheck
+npm ci
 npm run typecheck
-
-# Lint
 npm run lint
-
-# Start development tunnel
-forge tunnel
-
-# Deploy to staging
-forge deploy -e staging
-
-# Deploy to production
-forge deploy -e production
+forge lint
+forge deploy -e development
+forge install -e development --product jira --site your-site.atlassian.net
 ```
+
+Open any Jira project on that site and select **Risk Radar** in the project navigation. The page shows the seven `PLATFORM` sample risks, regardless of the current Jira project key. Check that the severity, category, and status filters work and that **Show evidence** expands the source links. The fixture includes sample URLs.
+
+After the initial deploy and install, run `forge tunnel -e development` for local development. If you already installed the app on the site, use `forge install --upgrade` with the same environment, product, and site flags after changing the manifest. The development manifest registers the mock dashboard. The live ingestion, recompute, storage, Rovo, and MCP code is kept in `src/` for later integration.
 
 ## Architecture
 
