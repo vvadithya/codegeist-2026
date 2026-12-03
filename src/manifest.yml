@@ -1,0 +1,97 @@
+manifest:
+  version: 1
+  name: Cross-Project Risk Radar
+  description: Real-time cross-project delivery risk radar correlating Jira, Confluence, Bitbucket, and Teamwork Graph
+  license: MIT
+  homepage: https://github.com/your-org/cross-project-risk-radar
+  support:
+    email: support@example.com
+
+modules:
+  jira:projectSidebar:
+    - key: risk-radar-dashboard
+      name: Risk Radar
+      description: Cross-project delivery risk dashboard
+      resource: dashboard
+      resolver: dashboardResolver
+      conditions:
+        - condition: user_is_project_admin
+
+  rovo:agent:
+    - key: risk-radar-agent
+      name: Risk Radar Agent
+      description: Answers "What's at risk?" with cited evidence from Jira, Confluence, Bitbucket, and Teamwork Graph
+      function: rovoAgentFunction
+      permissions:
+        scopes:
+          - read:jira-work
+          - read:confluence-content.all
+          - read:bitbucket-pipeline
+          - storage:app
+
+  function:
+    - key: nightlyRiskRecompute
+      handler: src/functions/triggers/nightlyRiskRecompute.handler
+    - key: jiraIssueUpdatedWebhook
+      handler: src/functions/ingestion/jiraIssueUpdated.handler
+    - key: confluencePageUpdatedWebhook
+      handler: src/functions/ingestion/confluencePageUpdated.handler
+    - key: bitbucketDeploymentWebhook
+      handler: src/functions/ingestion/bitbucketDeployment.handler
+    - key: scheduledFetch
+      handler: src/functions/ingestion/scheduledFetch.handler
+    - key: rovoAgentFunction
+      handler: src/functions/rovo/agent.handler
+    - key: mcpGetRiskReport
+      handler: src/functions/mcp/getRiskReport.handler
+
+  triggers:
+    - key: nightly-risk-recompute
+      schedule: "0 2 * * *"
+      function: nightlyRiskRecompute
+
+  webhook:
+    - key: jira-issue-updated
+      events:
+        - jira:issue_updated
+      function: jiraIssueUpdatedWebhook
+    - key: confluence-page-updated
+      events:
+        - confluence:page_updated
+      function: confluencePageUpdatedWebhook
+    - key: bitbucket-deployment
+      events:
+        - bitbucket:deployment_created
+        - bitbucket:deployment_updated
+      function: bitbucketDeploymentWebhook
+
+  storage:
+    - key: risk-snapshots
+      type: entity
+      entity: RiskSnapshot
+    - key: user-dismissals
+      type: entity
+      entity: UserDismissal
+    - key: risk-config
+      type: key-value
+
+resources:
+  - key: dashboard
+    path: static/dashboard/build
+  - key: dashboardResolver
+    path: src/resolvers/dashboardResolver.ts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - read:confluence-content.all
+    - read:bitbucket-pipeline
+    - storage:app
+  external:
+    fetch:
+      backend:
+        - 'api.atlassian.com'
+        - '*.atlassian.net'
+
+app:
+  id: ari:cloud:ecosystem::app/your-app-id-here

@@ -1,0 +1,43 @@
+{
+  "name": "cross-project-risk-radar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-Project Risk Radar — Codegeist 2026",
+  "scripts": {
+    "lint": "eslint src --ext .ts,.tsx",
+    "lint:fix": "eslint src --ext .ts,.tsx --fix",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:ui": "vitest run src/ui",
+    "forge:deploy": "forge deploy",
+    "forge:deploy:staging": "forge deploy -e staging",
+    "forge:deploy:prod": "forge deploy -e production",
+    "forge:tunnel": "forge tunnel",
+    "forge:logs": "forge logs -e development -f",
+    "forge:install": "forge install"
+  },
+  "dependencies": {
+    "@forge/api": "^4.0.0",
+    "@forge/ui": "^4.0.0",
+    "@forge/resolver": "^1.0.0",
+    "@forge/events": "^2.0.0",
+    "zod": "^3.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/react": "^18.2.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.50.0",
+    "eslint-plugin-react": "^7.33.0",
+    "eslint-plugin-react-hooks": "^4.6.0",
+    "typescript": "^5.3.0",
+    "vitest": "^1.0.0",
+    "@vitest/coverage-v8": "^1.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
