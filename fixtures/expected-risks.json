@@ -1,0 +1,299 @@
+{
+  "projectKey": "PLATFORM",
+  "computedAt": "2026-12-03T10:00:00Z",
+  "risks": [
+    {
+      "id": "risk-001",
+      "projectKey": "PLATFORM",
+      "title": "Deployment drift: api-gateway PROD v2.1 ≠ Jira fixVersion v2.3",
+      "description": "Bitbucket shows api-gateway deployed to PROD at v2.1, but Jira epic PLAT-123 (Platform API v3 Rewrite) has fixVersion v2.3. Deployment is 1 version behind.",
+      "category": "deployment_drift",
+      "severity": "high",
+      "confidence": 92,
+      "evidence": [
+        {
+          "type": "bitbucket_deployment",
+          "id": "deploy-789",
+          "title": "api-gateway PROD v2.1",
+          "url": "https://bitbucket.org/workspace/platform/api-gateway/deployments/deploy-789",
+          "timestamp": "2026-12-02T06:30:00Z",
+          "excerpt": "Environment: PROD, Version: v2.1, Status: SUCCESSFUL"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-123",
+          "title": "Platform API v3 Rewrite",
+          "url": "https://company.atlassian.net/browse/PLAT-123",
+          "timestamp": "2026-12-01T14:30:00Z",
+          "excerpt": "fixVersions: [\"v2.3\"], status: In Progress"
+        }
+      ],
+      "affectedEpics": ["PLAT-123"],
+      "affectedProjects": ["PLATFORM"],
+      "owner": "5b10a2d45e...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "risk-002",
+      "projectKey": "PLATFORM",
+      "title": "Stale spec: ADR-001 not updated in 79 days while epic active",
+      "description": "ADR-001 (Platform API v3 Architecture) last updated 2026-09-15, but linked epic PLAT-123 (Platform API v3 Rewrite) was updated 2026-12-01. Spec is 79 days stale while implementation progresses.",
+      "category": "stale_spec",
+      "severity": "medium",
+      "confidence": 78,
+      "evidence": [
+        {
+          "type": "confluence_page",
+          "id": "1001",
+          "title": "ADR-001: Platform API v3 Architecture",
+          "url": "https://company.atlassian.net/wiki/spaces/ARCH/pages/1001",
+          "timestamp": "2026-09-15T10:00:00Z",
+          "excerpt": "Decision to adopt GraphQL federation for Platform API v3..."
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-123",
+          "title": "Platform API v3 Rewrite",
+          "url": "https://company.atlassian.net/browse/PLAT-123",
+          "timestamp": "2026-12-01T14:30:00Z",
+          "excerpt": "status: In Progress, updated recently"
+        },
+        {
+          "type": "graph_edge",
+          "id": "edge-8",
+          "title": "PLAT-123 relates_to ADR-001",
+          "url": "https://api.atlassian.com/ex/graphql",
+          "timestamp": "2026-10-01T10:00:00Z",
+          "excerpt": "Graph dependency: PLAT-123 → ADR-001 (relates_to)"
+        }
+      ],
+      "affectedEpics": ["PLAT-123"],
+      "affectedProjects": ["PLATFORM"],
+      "owner": "5b10a2d45e...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "risk-003",
+      "projectKey": "PLATFORM",
+      "title": "Orphaned dependency: PLAT-125 depends on INFRA-305 (no assignee)",
+      "description": "Epic PLAT-125 (Auth Service OAuth 2.1 Compliance) depends on INFRA-305 (Secret Management Vault Migration) via Teamwork Graph. INFRA-305 has no assignee (unassigned), creating ownership gap.",
+      "category": "orphaned_dependency",
+      "severity": "high",
+      "confidence": 85,
+      "evidence": [
+        {
+          "type": "graph_edge",
+          "id": "edge-3",
+          "title": "PLAT-125 depends_on INFRA-305",
+          "url": "https://api.atlassian.com/ex/graphql",
+          "timestamp": "2026-11-01T09:00:00Z",
+          "excerpt": "Graph dependency: PLAT-125 → INFRA-305 (depends_on)"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-125",
+          "title": "Auth Service OAuth 2.1 Compliance",
+          "url": "https://company.atlassian.net/browse/PLAT-125",
+          "timestamp": "2026-12-02T08:30:00Z",
+          "excerpt": "assignee: David Park, status: In Progress"
+        },
+        {
+          "type": "jira_issue",
+          "id": "INFRA-305",
+          "title": "Secret Management Vault Migration",
+          "url": "https://company.atlassian.net/browse/INFRA-305",
+          "timestamp": "2026-11-29T11:30:00Z",
+          "excerpt": "assignee: null, status: In Progress"
+        }
+      ],
+      "affectedEpics": ["PLAT-125", "INFRA-305"],
+      "affectedProjects": ["PLATFORM", "INFRASTRUCTURE"],
+      "owner": "7d30c4f67a...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "risk-004",
+      "projectKey": "PLATFORM",
+      "title": "Missing runbook: auth-service has no runbook",
+      "description": "Repository platform/auth-service has deployments (deploy-791, deploy-792) but no Confluence page with label 'runbook' in INFRA or ARCH spaces.",
+      "category": "missing_runbook",
+      "severity": "medium",
+      "confidence": 72,
+      "evidence": [
+        {
+          "type": "bitbucket_deployment",
+          "id": "deploy-791",
+          "title": "auth-service PROD v1.8",
+          "url": "https://bitbucket.org/workspace/platform/auth-service/deployments/deploy-791",
+          "timestamp": "2026-11-28T02:00:00Z",
+          "excerpt": "Repository: platform/auth-service, Environment: PROD"
+        },
+        {
+          "type": "confluence_page",
+          "id": "1012",
+          "title": "RUNBOOK-004: Vault Secret Rotation",
+          "url": "https://company.atlassian.net/wiki/spaces/INFRA/pages/1012",
+          "timestamp": "2026-11-12T09:00:00Z",
+          "excerpt": "Runbook for Vault, not auth-service"
+        }
+      ],
+      "affectedEpics": ["PLAT-125"],
+      "affectedProjects": ["PLATFORM"],
+      "owner": "8e40d5g78b...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "risk-005",
+      "projectKey": "PLATFORM",
+      "title": "Single point of failure: Alice Chen owns 100% of Platform epics",
+      "description": "Alice Chen (5b10a2d45e...) is assignee on 3/3 active Platform epics (PLAT-123, PLAT-124, PLAT-127) and has authored 100% of recent commits to platform/api-gateway and platform/auth-service in last 90 days.",
+      "category": "single_point_of_failure",
+      "severity": "high",
+      "confidence": 82,
+      "evidence": [
+        {
+          "type": "jira_issue",
+          "id": "PLAT-123",
+          "title": "Platform API v3 Rewrite",
+          "url": "https://company.atlassian.net/browse/PLAT-123",
+          "timestamp": "2026-12-01T14:30:00Z",
+          "excerpt": "assignee: Alice Chen"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-124",
+          "title": "Database Migration to Aurora",
+          "url": "https://company.atlassian.net/browse/PLAT-124",
+          "timestamp": "2026-11-28T09:15:00Z",
+          "excerpt": "assignee: Alice Chen"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-127",
+          "title": "GraphQL Federation Gateway",
+          "url": "https://company.atlassian.net/browse/PLAT-127",
+          "timestamp": "2026-11-27T14:10:00Z",
+          "excerpt": "assignee: Alice Chen"
+        }
+      ],
+      "affectedEpics": ["PLAT-123", "PLAT-124", "PLAT-127"],
+      "affectedProjects": ["PLATFORM"],
+      "owner": "5b10a2d45e...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "risk-006",
+      "projectKey": "PLATFORM",
+      "title": "Blocked critical path: PLAT-126 blocks PLAT-123 (both unassigned/assigned)",
+      "description": "PLAT-126 (Rate Limiting Overhaul) blocks PLAT-123 (Platform API v3 Rewrite) via Teamwork Graph. PLAT-126 is unassigned (To Do), PLAT-123 is In Progress. Critical path blocked.",
+      "category": "blocked_critical_path",
+      "severity": "critical",
+      "confidence": 95,
+      "evidence": [
+        {
+          "type": "graph_edge",
+          "id": "edge-19",
+          "title": "PLAT-126 blocks PLAT-123",
+          "url": "https://api.atlassian.com/ex/graphql",
+          "timestamp": "2026-11-01T09:00:00Z",
+          "excerpt": "Graph dependency: PLAT-126 → PLAT-123 (blocks)"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-126",
+          "title": "Rate Limiting Overhaul",
+          "url": "https://company.atlassian.net/browse/PLAT-126",
+          "timestamp": "2026-11-01T09:00:00Z",
+          "excerpt": "assignee: null, status: To Do"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-123",
+          "title": "Platform API v3 Rewrite",
+          "url": "https://company.atlassian.net/browse/PLAT-123",
+          "timestamp": "2026-12-01T14:30:00Z",
+          "excerpt": "assignee: Alice Chen, status: In Progress"
+        }
+      ],
+      "affectedEpics": ["PLAT-123", "PLAT-126"],
+      "affectedProjects": ["PLATFORM"],
+      "owner": "5b10a2d45e...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    },
+    {
+      "id": "risk-007",
+      "projectKey": "PLATFORM",
+      "title": "Untested integration: PLAT-123 → MOB-201 dependency lacks integration tests",
+      "description": "Mobile epic MOB-201 (iOS 18 Support) depends on Platform epic PLAT-123 (API v3 Rewrite). No shared integration test repository or pipeline found linking these projects.",
+      "category": "untested_integration",
+      "severity": "medium",
+      "confidence": 65,
+      "evidence": [
+        {
+          "type": "graph_edge",
+          "id": "edge-4",
+          "title": "MOB-201 depends_on PLAT-123",
+          "url": "https://api.atlassian.com/ex/graphql",
+          "timestamp": "2026-10-20T11:00:00Z",
+          "excerpt": "Graph dependency: MOB-201 → PLAT-123 (depends_on)"
+        },
+        {
+          "type": "jira_issue",
+          "id": "MOB-201",
+          "title": "Mobile App iOS 18 Support",
+          "url": "https://company.atlassian.net/browse/MOB-201",
+          "timestamp": "2026-12-02T11:00:00Z",
+          "excerpt": "assignee: Bob Martinez, status: In Progress"
+        },
+        {
+          "type": "jira_issue",
+          "id": "PLAT-123",
+          "title": "Platform API v3 Rewrite",
+          "url": "https://company.atlassian.net/browse/PLAT-123",
+          "timestamp": "2026-12-01T14:30:00Z",
+          "excerpt": "assignee: Alice Chen, status: In Progress"
+        }
+      ],
+      "affectedEpics": ["PLAT-123", "MOB-201"],
+      "affectedProjects": ["PLATFORM", "MOBILE"],
+      "owner": "5b10a2d45e...",
+      "status": "open",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    }
+  ],
+  "summary": {
+    "total": 7,
+    "bySeverity": {
+      "critical": 1,
+      "high": 3,
+      "medium": 3,
+      "low": 0,
+      "info": 0
+    },
+    "byCategory": {
+      "orphaned_dependency": 1,
+      "stale_spec": 1,
+      "deployment_drift": 1,
+      "missing_runbook": 1,
+      "single_point_of_failure": 1,
+      "blocked_critical_path": 1,
+      "scope_creep": 0,
+      "untested_integration": 1
+    },
+    "trend": "stable",
+    "previousComputedAt": "2026-12-02T10:00:00Z"
+  }
+}

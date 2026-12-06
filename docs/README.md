@@ -1,34 +1,27 @@
-# Project Documentation Index
+# Documentation Index
 
-All planning notes, architecture specs, competition rules, and team references live here so the repository root stays clean while preserving every reference file.
+All architecture specs, competition strategy notes, submission materials, and team logs live here.
 
-## Directory Guide
-
-### Architecture & APIs
-- [Architecture Specification](architecture/architecture.md) — System design, 8 risk rules (R01–R08), storage schema, and performance targets.
+## Architecture & APIs
+- [Architecture Specification](architecture/architecture.md) — System design, 8 risk rules (`R01`–`R08`), storage schema, and latency targets.
 - [Forge & APIs Reference](architecture/forge-and-apis.md) — Forge endpoints, scopes, and API integration notes.
 
-### Codegeist 2026 Competition
-- [Official Rules & Constraints](competition/rules.txt) — Judging criteria, deliverables, and technical constraints.
-- [Payout & Track Strategy](competition/payout-and-tracks.md) — Category selection and bonus track strategy.
-- [Ideas Matrix](competition/ideas-matrix.md) — Concept scoring and why Cross-Project Risk Radar was chosen.
+## Submission & Demo
+- [Demo Script & Checklist](submission/demo-script.md) — 4:30 YouTube walkthrough script and pre-submission checklist.
+- [Submission Write-Up](submission/demo-writeup.md) — Devpost submission write-up, architecture overview, and judge setup guide.
 
-### Submission & Demo
-- [Demo Script](submission/demo-script.md) — 5-minute YouTube demo structure and checklist.
-- [Demo Write-up](submission/demo-writeup.md) — Devpost submission write-up draft and judge setup instructions.
+## Codegeist 2026 Strategy
+- [Official Rules & Constraints](competition/rules.txt) — Judging criteria, deliverables, and technical rules.
+- [Payout & Track Strategy](competition/payout-and-tracks.md) — Main category and stackable bonus track strategy.
+- [Ideas Matrix](competition/ideas-matrix.md) — Concept scoring and selection rationale.
 
-### Team Coordination & Plans
-- [Work Split Overview](team/work-split.md) — Track A (vv) vs Track B (aadit) ownership boundaries and checkpoints.
-- [Parallel Split](team/parallel-split.md) — Scope cuts and parallel execution details.
-- [Dev 1 Plan (Track A)](team/dev1-plan.md) — Backend, ingestion, risk engine, and storage plan.
-- [Dev 2 Plan (Track B)](team/dev2-plan.md) — Dashboard UI, Rovo agent, and MCP tool plan.
-- [Track A Notes](team/track-a-notes.md) — Backend engineering notes.
-- [Track B Notes](team/track-b-notes.md) — Frontend & AI surfaces notes.
+## Team Coordination
+- [Backend Handoff Checklist](team/backend-handoff.md) — Track A backend verification checklist.
+- [Sync Log](team/sync-log.md) — Shared Track A / Track B contracts and milestone handoffs.
+- [Work Split Overview](team/work-split.md) — Track A vs Track B directory ownership and checkpoints.
+- [Parallel Split](team/parallel-split.md) — Scope boundaries and parallel execution plan.
+- [Dev 1 Plan](team/dev1-plan.md) · [Dev 2 Plan](team/dev2-plan.md)
+- [Track A Notes](team/track-a-notes.md) · [Track B Notes](team/track-b-notes.md)
 
-### Site Reference
-- `reference/keys_1.jpeg`, `reference/keys_2.jpeg`, `reference/keys_3.jpeg` — Jira project keys available on `one-atlas-glbw.atlassian.net`.
-
-## Files Kept at Original Paths
-- [`../vv.md`](../vv.md) — Active Dev 1 backend handoff checklist.
-- [`../notes/sync-log.md`](../notes/sync-log.md) — Shared Track A / Track B sync log and CP handoffs.
-- [`../resources/mocks/`](../resources/mocks/) — Golden mock fixtures (`expected-risks.json` is imported by `src/risk/demoSnapshot.ts`).
+## Fixtures
+- [`../fixtures/`](../fixtures/) — Golden sample fixtures (`expected-risks.json`, `jira-epics.json`, `confluence-pages.json`, `bitbucket-deployments.json`, `graph-edges.json`).

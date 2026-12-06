@@ -1,0 +1,140 @@
+[
+  {
+    "source": { "type": "issue", "id": "PLAT-123", "projectKey": "PLAT" },
+    "target": { "type": "issue", "id": "INFRA-301", "projectKey": "INFRA" },
+    "relationship": "depends_on",
+    "createdAt": "2026-10-01T10:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-123", "projectKey": "PLAT" },
+    "target": { "type": "issue", "id": "INFRA-305", "projectKey": "INFRA" },
+    "relationship": "depends_on",
+    "createdAt": "2026-10-15T14:30:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-125", "projectKey": "PLAT" },
+    "target": { "type": "issue", "id": "INFRA-305", "projectKey": "INFRA" },
+    "relationship": "depends_on",
+    "createdAt": "2026-11-01T09:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-201", "projectKey": "MOB" },
+    "target": { "type": "issue", "id": "PLAT-123", "projectKey": "PLAT" },
+    "relationship": "depends_on",
+    "createdAt": "2026-10-20T11:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-201", "projectKey": "MOB" },
+    "target": { "type": "issue", "id": "PLAT-125", "projectKey": "PLAT" },
+    "relationship": "depends_on",
+    "createdAt": "2026-11-10T16:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-203", "projectKey": "MOB" },
+    "target": { "type": "issue", "id": "PLAT-123", "projectKey": "PLAT" },
+    "relationship": "depends_on",
+    "createdAt": "2026-11-15T13:30:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-205", "projectKey": "MOB" },
+    "target": { "type": "page", "id": "1011", "projectKey": "DESIGN" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-18T15:30:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-123", "projectKey": "PLAT" },
+    "target": { "type": "page", "id": "1001", "projectKey": "ARCH" },
+    "relationship": "relates_to",
+    "createdAt": "2026-10-01T10:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-124", "projectKey": "PLAT" },
+    "target": { "type": "page", "id": "1002", "projectKey": "ARCH" },
+    "relationship": "relates_to",
+    "createdAt": "2026-08-20T14:30:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-125", "projectKey": "PLAT" },
+    "target": { "type": "page", "id": "1007", "projectKey": "ARCH" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-05T13:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-126", "projectKey": "PLAT" },
+    "target": { "type": "page", "id": "1008", "projectKey": "PLAT" },
+    "relationship": "relates_to",
+    "createdAt": "2026-09-01T09:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-127", "projectKey": "PLAT" },
+    "target": { "type": "page", "id": "1010", "projectKey": "ARCH" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-25T11:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-201", "projectKey": "MOB" },
+    "target": { "type": "page", "id": "1003", "projectKey": "MOB" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-10T09:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-202", "projectKey": "MOB" },
+    "target": { "type": "page", "id": "1004", "projectKey": "MOB" },
+    "relationship": "relates_to",
+    "createdAt": "2026-10-01T11:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-204", "projectKey": "MOB" },
+    "target": { "type": "page", "id": "1013", "projectKey": "MOB" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-22T10:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "INFRA-301", "projectKey": "INFRA" },
+    "target": { "type": "page", "id": "1005", "projectKey": "INFRA" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-15T16:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "INFRA-302", "projectKey": "INFRA" },
+    "target": { "type": "page", "id": "1006", "projectKey": "INFRA" },
+    "relationship": "relates_to",
+    "createdAt": "2026-10-10T10:30:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "INFRA-303", "projectKey": "INFRA" },
+    "target": { "type": "page", "id": "1009", "projectKey": "INFRA" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-20T14:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "INFRA-304", "projectKey": "INFRA" },
+    "target": { "type": "page", "id": "1014", "projectKey": "ARCH" },
+    "relationship": "relates_to",
+    "createdAt": "2026-10-15T14:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "INFRA-305", "projectKey": "INFRA" },
+    "target": { "type": "page", "id": "1012", "projectKey": "INFRA" },
+    "relationship": "relates_to",
+    "createdAt": "2026-11-12T09:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "MOB-203", "projectKey": "MOB" },
+    "target": { "type": "issue", "id": "INFRA-302", "projectKey": "INFRA" },
+    "relationship": "blocks",
+    "createdAt": "2026-11-20T10:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "PLAT-126", "projectKey": "PLAT" },
+    "target": { "type": "issue", "id": "PLAT-123", "projectKey": "PLAT" },
+    "relationship": "blocks",
+    "createdAt": "2026-11-01T09:00:00Z"
+  },
+  {
+    "source": { "type": "issue", "id": "INFRA-304", "projectKey": "INFRA" },
+    "target": { "type": "issue", "id": "INFRA-301", "projectKey": "INFRA" },
+    "relationship": "depends_on",
+    "createdAt": "2026-10-20T11:00:00Z"
+  }
+]

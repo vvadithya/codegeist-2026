@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import sampleSnapshot from '../../../resources/mocks/expected-risks.json';
+import sampleSnapshot from '../../../fixtures/expected-risks.json';
 import type { RiskSnapshot } from '../../types';
 import { Dashboard } from './Dashboard';
 

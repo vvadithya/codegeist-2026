@@ -1,87 +1,141 @@
+<div align="center">
+
 # Cross-Project Risk Radar
 
-Codegeist 2026 submission — Atlassian Forge app that correlates Jira, Confluence, Bitbucket, and Teamwork Graph data to surface cross-project delivery risks in real-time.
+**Correlate Jira, Confluence, Bitbucket, and cross-project dependency links into real-time, evidence-backed delivery risk intelligence — natively on Atlassian Forge.**
 
-## Features
+*Codegeist 2026 · Apps for Software Teams · "Build with Context. Ship with Confidence."*
 
-- **Dashboard** (Jira Project Sidebar): Visual risk list with filters, evidence citations, dismiss/acknowledge actions
-- **Rovo Agent**: Conversational queries — "What's at risk in PLATFORM?" → cited answers
-- **MCP Tool**: `get_risk_report({projectKey})` → structured JSON for AI agents (Cursor, Claude)
-- **8 Heuristic Risk Rules**: Deployment drift, stale specs, orphaned dependencies, missing runbooks, SPOF, blocked paths, scope creep, untested integrations
-- **Teamwork Graph Integration**: Cross-project dependency edges as primary risk signals
+[![CI](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml)
+![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.3-3178C6?logo=typescript&logoColor=white)
+![Atlassian Forge](https://img.shields.io/badge/Atlassian_Forge-Node_22-0052CC)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
-## Local Checks, Staging & Production Deployment
+</div>
 
-Use Node.js 22+ and the Forge CLI (`forge login`).
+---
+
+## Why Risk Radar?
+
+Engineering leads rarely miss delivery risks because the data doesn't exist — they miss them because the signals are fragmented across tools:
+
+- An **active epic** in Jira depends on an **unassigned blocker** in another project.
+- An **architecture spec** in Confluence has gone stale while implementation accelerates.
+- A **production deployment** drifts behind a Jira `fixVersion`, or ships without a runbook.
+
+**Cross-Project Risk Radar** connects those dots automatically and surfaces identical, auditable risk snapshots across **three native Atlassian surfaces** — with zero external servers.
+
+---
+
+## Three Surfaces, One Deterministic Engine
+
+| Surface | Forge Module | Capabilities |
+|---------|--------------|--------------|
+| **Jira Project Sidebar** | `jira:projectPage` (`render: native`) | `Live data` / `Sample data` badge, clickable severity summary chips, multi-select `FilterBar`, expandable source evidence links, in-app **Sync now**, and per-user **Acknowledge** / **Dismiss**. |
+| **Rovo Agent** | `rovo:agent` + `ask-risk-radar` | Natural-language Q&A (*"What's at risk in MOBL?"*, *"Show high risks"*, *"Explain RISK-..."*) with markdown source citations. |
+| **Atlassian MCP Server** | `rovo:mcp` + `get_risk_report` | Exposes structured JSON risk reports (`projectKey`, `severity`, `category`, `timeframe`, `limit`) to Rovo Studio, Cursor, or Claude. |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  J["Jira Issues & Links"] --> ING["Forge Ingestion & Events"]
+  C["Confluence Spaces, Pages & Labels"] --> ING
+  B["Bitbucket Deployments (Optional)"] --> ING
+  ING --> ENG["Pure-TS Risk Engine (R01-R08)"]
+  ENG --> ENT[("Forge Entities: risk-snapshots & user-dismissals")]
+  ENT --> UI["Jira UI Kit Dashboard"]
+  ENT --> ROVO["Rovo Agent"]
+  ENT --> MCP["Atlassian MCP Tool"]
+```
+
+### 8 Deterministic Risk Rules (`R01`–`R08`)
+
+All rules live in [`src/risk/rules/`](src/risk/rules/) as pure, side-effect-free TypeScript functions with zero `@forge/*` runtime dependencies:
+
+| Rule | Category | Signal Detected | Default Severity |
+|------|----------|-----------------|------------------|
+| **R01** | `orphaned_dependency` | Cross-project `depends_on` / `blocks` edge pointing to an unassigned, unresolved work item | High |
+| **R02** | `stale_spec` | Spec/ADR Confluence page stale (`>30d`) while linked active epic was updated recently (`<=14d`) | Medium |
+| **R03** | `deployment_drift` | Latest successful production deployment version differs from active epic `fixVersion` | High |
+| **R04** | `missing_runbook` | Production-deployed repository lacks a mapped Confluence `runbook` page | Medium |
+| **R05** | `single_point_of_failure` | Single contributor owns `>=80%` of commits or active project epics | High |
+| **R06** | `blocked_critical_path` | Cycle-safe unresolved blocking dependency chain of length `>3` ending in an open blocker | Critical |
+| **R07** | `scope_creep` | Active epic issue count grew `>50%` in rolling `14d` window without matching assignee capacity | Medium |
+| **R08** | `untested_integration` | Cross-project dependency lacks shared integration-test evidence or labels | Medium |
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Node.js 22.x** (recommended by Forge CLI)
+- **Atlassian Forge CLI** (`npm install -g @forge/cli` and `forge login`)
+
+### 1. Local Development & Verification
 
 ```bash
 npm ci
 npm run typecheck
 npm run lint
 npm test
-forge lint --environment production
-forge deploy -e staging
-forge deploy -e production
-forge eligibility -e production
-forge install -e production --product jira --site one-atlas-glbw.atlassian.net --non-interactive --confirm-scopes
-forge install -e production --product confluence --site one-atlas-glbw.atlassian.net --non-interactive --confirm-scopes
 ```
 
-Live backend ingestion runs natively on Atlassian Forge (**Runs on Atlassian** eligible) via `avi:jira:updated:issue`, `avi:confluence:updated:page`, a daily `scheduledTrigger` (`nightly-recompute` with 30-day retention cleanup), and in-app **Sync now** (`syncProjectSnapshot`), writing `RiskSnapshot` records to the `risk-snapshots` Forge custom entity (`by-project` index). See [docs/README.md](docs/README.md) for architecture, competition rules, work split, and submission docs, and [notes/sync-log.md](notes/sync-log.md) for the live CP2/CP3/CP4 log.
-
-## Run the mock dashboard in Jira
-
-Use an up-to-date Node.js 22 and the Forge CLI. From the repository root, run `forge login` and set `app.id` in `manifest.yml` to the shared app ID. The app owner needs to add you as a contributor. For a separate personal sandbox app, run `forge register` after login to create its own ID. Replace `your-site.atlassian.net` below with your Jira development site.
+### 2. Deploy & Install on Your Atlassian Site
 
 ```bash
-npm ci
-npm run typecheck
-npm run lint
-forge lint
-forge deploy -e development
-forge install -e development --product jira --site your-site.atlassian.net
+forge lint --environment staging
+forge deploy -e staging
+forge install -e staging --product jira --site your-site.atlassian.net --non-interactive --confirm-scopes
+forge install -e staging --product confluence --site your-site.atlassian.net --non-interactive --confirm-scopes
 ```
 
-Open any Jira project on that site and select **Risk Radar** in the project navigation. The page starts with seven `PLATFORM` sample risks, regardless of the current Jira project key. Check that the severity, category, and status filters work and that **Show evidence** expands the source links. The fixture includes sample URLs. **Acknowledge** changes the risk’s status for your account. **Dismiss** hides it for your account, including after refresh.
+For production distribution:
 
-After the initial deploy and install, run `forge tunnel -e development` for local development. If you already installed the app on the site, use `forge install --upgrade` with the same environment, product, and site flags after changing the manifest. The dashboard, Rovo, and MCP share the checked-in sample snapshot.
-
-The dashboard actions need the `storage:app` scope. Redeploy and upgrade an existing Jira installation to grant it. To measure dashboard component coverage, run `npm run test:ui -- --coverage --coverage.include=src/ui/components/*.tsx`.
-
-## Try Rovo and MCP
-
-- In Rovo Chat, select the **Risk Radar** agent. Try “What can you do?”, “Show critical risks”, or “Explain RISK-001”. The response should include the risk ID and citations from the `PLATFORM` sample snapshot.
-- In Rovo Studio you can add **Get risk report** to a custom agent. For an external client, a site or organization admin must first enable the tool under **Atlassian Administration → Apps → Sites → your site → Connected apps**, in the Forge app’s settings. Set the client’s remote MCP URL to `https://mcp.atlassian.com/forge/<appId>`, using the UUID from `app.id`, then complete OAuth for the Jira site. [Rovo MCP connection docs](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)
-- Invoke `get_risk_report` with `{"projectKey":"PLATFORM","limit":5}`. `PLAT` is also accepted. Optional filters are `severity`, `category`, and `timeframe` (e.g. `P30D`, measured from today). The response summary covers the full snapshot. Filters and limits apply to `risks`. Evidence URLs are sample links.
-
-## Architecture
-
-```
-src/
-├── functions/
-│   ├── ingestion/      # Webhooks + scheduled fetch (Jira, Confluence, Bitbucket, Graph)
-│   ├── rovo/           # Rovo agent function
-│   ├── mcp/            # MCP tool function
-│   └── triggers/       # Nightly risk recomputation
-├── risk/
-│   ├── engine.ts       # Orchestrates all rules
-│   └── rules/          # 8 pure-TS heuristic rules (R01–R08)
-├── storage/            # Forge Entity/KV wrappers
-├── resolvers/          # Dashboard resolver for UI Kit
-├── ui/
-│   ├── components/     # RiskList, RiskCard, FilterBar, SeverityBadge, EmptyState
-│   ├── hooks/          # useRiskSnapshot, useDismissRisk
-│   └── pages/          # Dashboard page
-└── types/              # Shared TypeScript interfaces
+```bash
+forge deploy -e production
+forge eligibility -e production
 ```
 
-## Bonus Tracks Targeted
+### 3. Try It Live
+1. **Jira Dashboard**: Open any Jira project → click **Risk Radar** in the sidebar → click **Sync now** to ingest live Jira & Confluence data immediately.
+2. **Rovo Agent**: Open **Rovo Chat** → select **Risk Radar** → ask *"What's at risk in MOBL?"* or *"Show high risks"*.
+3. **MCP Tool**: Enable **Get risk report** under **Atlassian Administration → Apps → Connected apps**, then connect your MCP client to `https://mcp.atlassian.com/forge/dea559b2-e6f0-41f6-b50a-a3928c607f86`.
 
-- ✅ Best Agents (Rovo) — Native `rovo:agent` module
-- ✅ Teamwork Graph Integration — Graph edges drive 3/8 rules
-- ✅ Atlassian MCP — `get_risk_report` tool exposure
-- 🎯 Marketplace Published — Post-hackathon
+---
 
-## License
+## Security & Privacy
 
-MIT
+- **Runs on Atlassian Eligible**: Zero external compute servers or egress (`forge eligibility -e production`).
+- **Least-Privilege Scopes**: `storage:app`, `read:jira-work`, `read:jira-user`, `read:page:confluence`, `read:space:confluence`, `read:label:confluence`, `read:confluence-content.summary`.
+- **Viewer Isolation**: Personal **Acknowledge** and **Dismiss** actions are scoped to `context.accountId` inside `user-dismissals` and applied at read time.
+- See [SECURITY.md](SECURITY.md) for input sanitization, JQL validation, and reporting guidelines.
+
+---
+
+## Project Structure
+
+```text
+├── .github/workflows/ci.yml  # Typecheck, ESLint, Vitest CI
+├── docs/                     # Architecture, Codegeist rules, demo script & write-up
+├── fixtures/                 # Deterministic JSON fixtures for offline engine & UI tests
+├── src/
+│   ├── functions/
+│   │   ├── ingestion/        # Jira & Confluence event handlers + live sync pipeline
+│   │   ├── mcp/              # Atlassian MCP tool (get_risk_report)
+│   │   ├── rovo/             # Rovo Agent action handler (ask-risk-radar)
+│   │   └── triggers/         # Daily locked recompute + 30-day retention cleanup
+│   ├── resolvers/            # Jira UI Kit dashboard resolver & per-user actions
+│   ├── risk/                 # Pure-TS risk engine + rules R01-R08
+│   ├── storage/              # Forge KV & Custom Entity wrappers + live snapshot resolver
+│   ├── types/                # Shared TypeScript contracts
+│   └── ui/                   # Forge UI Kit components, hooks & Dashboard page
+├── manifest.yml              # Forge modules, entities, triggers & scopes
+├── SECURITY.md               # Security posture & controls
+└── LICENSE                   # MIT License
+```
+
+For full documentation, see [docs/README.md](docs/README.md).

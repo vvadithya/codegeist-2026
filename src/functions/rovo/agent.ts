@@ -1,4 +1,9 @@
+/**
+ * @fileoverview Rovo Agent action handler (`ask-risk-radar`).
+ * Answers conversational delivery-risk queries with cited evidence from live or sample snapshots.
+ */
 import { compareRisks, demoSnapshot } from '../../risk/demoSnapshot';
+import { toSafeHttpsUrl } from '../../risk/rules/shared';
 import { listLiveProjectKeys, resolveLiveOrSampleSnapshot } from '../../storage/liveSnapshots';
 import type { RiskCategory, RiskSeverity } from '../../types';
 
@@ -95,12 +100,26 @@ export async function handler(request: RovoAgentRequest): Promise<RovoAgentRespo
     lines.push('', `**${risk.id.toUpperCase()} · ${risk.title}**`, risk.description);
     lines.push(`Severity: ${risk.severity} · Confidence: ${risk.confidence}% · Status: ${risk.status}`);
     if (risk.evidence.length > 0) {
-      lines.push(risk.evidence.map(({ id, url }) => `[${id}](${url})`).join(' · '));
+      lines.push(
+        risk.evidence
+          .map(({ id, url }) => {
+            const safeUrl = toSafeHttpsUrl(url);
+            return safeUrl ? `[${id}](${safeUrl})` : id;
+          })
+          .join(' · '),
+      );
     }
   }
 
   return {
     text: lines.join('\n'),
-    citations: risks.flatMap(({ evidence }) => evidence.map(({ title, url }) => ({ title, url }))),
+    citations: risks.flatMap(({ evidence }) =>
+      evidence
+        .map(({ title, url }) => {
+          const safeUrl = toSafeHttpsUrl(url);
+          return safeUrl ? { title, url: safeUrl } : null;
+        })
+        .filter((entry): entry is { title: string; url: string } => entry !== null),
+    ),
   };
 }

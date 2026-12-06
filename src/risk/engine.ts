@@ -1,3 +1,7 @@
+/**
+ * @fileoverview Pure-TypeScript Risk Engine orchestrating rules R01–R08.
+ * Evaluates normalized Jira, Confluence, Bitbucket, and dependency signals with zero Forge runtime deps.
+ */
 import type {
   BitbucketDeployment,
   ConfluencePage,

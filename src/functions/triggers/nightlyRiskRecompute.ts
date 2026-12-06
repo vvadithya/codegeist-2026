@@ -1,3 +1,8 @@
+/**
+ * @fileoverview Scheduled and event-triggered risk snapshot recomputation orchestrator.
+ * Acquires a distributed lock, syncs project inputs, preserves last-known-good snapshots on error,
+ * and cleans up stale snapshots beyond the 30-day retention window.
+ */
 import { storage } from '@forge/api';
 import { computeRiskSnapshot } from '../../risk/engine';
 import { getConfiguredProjects, getProjectMappings, getProjectRuleConfig } from '../../storage/riskConfig';
@@ -176,8 +181,8 @@ export async function recomputeProject(
   );
   const activeSnapshot = storedSnapshot ?? snapshot;
 
-  console.log(
-    `CP2_SNAPSHOT_SUMMARY ${JSON.stringify({
+  console.info(
+    `[RiskRadar] recompute ${JSON.stringify({
       projectKey,
       ok: availability.jira && verifiedReadBack,
       verifiedReadBack,

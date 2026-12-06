@@ -1,4 +1,4 @@
-import sampleSnapshot from '../../resources/mocks/expected-risks.json';
+import sampleSnapshot from '../../fixtures/expected-risks.json';
 import type { Risk, RiskSeverity, RiskSnapshot } from '../types';
 
 export const demoSnapshot = sampleSnapshot as RiskSnapshot;

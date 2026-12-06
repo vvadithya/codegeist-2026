@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { Box, Button, Heading, Inline, Link, Stack, Text, xcss } from '@forge/react';
+import { toSafeHttpsUrl } from '../../risk/rules/shared';
 import type { Risk } from '../../types';
 import { SeverityBadge } from './SeverityBadge';
 
@@ -53,12 +54,19 @@ export const RiskCard = memo(function RiskCard({
         </Inline>
         {expanded && (
           <Stack space="space.100">
-            {risk.evidence.map((item) => (
-              <Stack key={`${item.type}:${item.id}`} space="space.025">
-                <Link href={item.url} openNewTab>{item.title}</Link>
-                {item.excerpt && <Text color="color.text.subtle">{item.excerpt}</Text>}
-              </Stack>
-            ))}
+            {risk.evidence.map((item) => {
+              const safeUrl = toSafeHttpsUrl(item.url);
+              return (
+                <Stack key={`${item.type}:${item.id}`} space="space.025">
+                  {safeUrl ? (
+                    <Link href={safeUrl} openNewTab>{item.title}</Link>
+                  ) : (
+                    <Text>{item.title}</Text>
+                  )}
+                  {item.excerpt && <Text color="color.text.subtle">{item.excerpt}</Text>}
+                </Stack>
+              );
+            })}
           </Stack>
         )}
       </Stack>

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import fixture from '../../../resources/mocks/expected-risks.json';
+import fixture from '../../../fixtures/expected-risks.json';
 import type { RiskSnapshot } from '../../types';
 import { handler as getRiskReport } from '../mcp/getRiskReport';
 import { handler as askRiskRadar } from './agent';

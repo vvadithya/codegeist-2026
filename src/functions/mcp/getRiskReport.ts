@@ -1,3 +1,6 @@
+/**
+ * @fileoverview Atlassian MCP tool (`get_risk_report`) exposing structured risk reports to AI clients.
+ */
 import { z } from 'zod';
 import { compareRisks } from '../../risk/demoSnapshot';
 import {

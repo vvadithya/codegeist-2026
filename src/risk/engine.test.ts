@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import bitbucketDeployments from '../../resources/mocks/bitbucket-deployments.json';
-import confluencePages from '../../resources/mocks/confluence-pages.json';
-import graphEdges from '../../resources/mocks/graph-edges.json';
-import jiraEpics from '../../resources/mocks/jira-epics.json';
+import bitbucketDeployments from '../../fixtures/bitbucket-deployments.json';
+import confluencePages from '../../fixtures/confluence-pages.json';
+import graphEdges from '../../fixtures/graph-edges.json';
+import jiraEpics from '../../fixtures/jira-epics.json';
 import type { BitbucketDeployment, ConfluencePage, GraphDependencyEdge, JiraEpic } from '../types';
 import { computeRiskSnapshot } from './engine';
 

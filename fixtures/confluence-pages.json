@@ -1,0 +1,142 @@
+[
+  {
+    "id": "1001",
+    "title": "ADR-001: Platform API v3 Architecture",
+    "spaceKey": "ARCH",
+    "version": 3,
+    "updatedAt": "2026-09-15T10:00:00Z",
+    "labels": ["adr", "platform", "api-v3"],
+    "excerpt": "Decision to adopt GraphQL federation for Platform API v3. Services expose subgraphs; gateway composes unified schema. Migration from REST to GraphQL phased over Q4 2026.",
+    "url": "https://company.atlassian.net/wiki/spaces/ARCH/pages/1001"
+  },
+  {
+    "id": "1002",
+    "title": "ADR-002: Database Migration Strategy",
+    "spaceKey": "ARCH",
+    "version": 2,
+    "updatedAt": "2026-08-20T14:30:00Z",
+    "labels": ["adr", "database", "aurora"],
+    "excerpt": "Migrate from self-managed PostgreSQL to Amazon Aurora PostgreSQL. Blue-green deployment with pg_logical replication. Cutover planned for sprint 42.",
+    "url": "https://company.atlassian.net/wiki/spaces/ARCH/pages/1002"
+  },
+  {
+    "id": "1003",
+    "title": "SPEC-042: Mobile Offline-First Architecture",
+    "spaceKey": "MOB",
+    "version": 5,
+    "updatedAt": "2026-11-10T09:00:00Z",
+    "labels": ["spec", "mobile", "offline"],
+    "excerpt": "Design for offline-first mobile experience. Local SQLite cache with background sync. Conflict resolution: last-write-wins with server authority. Supports iOS 18+ and Android 14+.",
+    "url": "https://company.atlassian.net/wiki/spaces/MOB/pages/1003"
+  },
+  {
+    "id": "1004",
+    "title": "SPEC-043: Push Notification Redesign",
+    "spaceKey": "MOB",
+    "version": 1,
+    "updatedAt": "2026-10-01T11:00:00Z",
+    "labels": ["spec", "mobile", "notifications"],
+    "excerpt": "Redesign push notification system for iOS 18 Live Activities and Android 14 notification channels. FCM/APNs migration. Template system for localized content.",
+    "url": "https://company.atlassian.net/wiki/spaces/MOB/pages/1004"
+  },
+  {
+    "id": "1005",
+    "title": "RUNBOOK-001: Kubernetes Cluster Upgrade",
+    "spaceKey": "INFRA",
+    "version": 4,
+    "updatedAt": "2026-11-15T16:00:00Z",
+    "labels": ["runbook", "kubernetes", "upgrade"],
+    "excerpt": "Step-by-step runbook for upgrading EKS clusters from 1.28 to 1.29. Pre-flight checks, node group rolling update, addon compatibility verification, rollback procedure.",
+    "url": "https://company.atlassian.net/wiki/spaces/INFRA/pages/1005"
+  },
+  {
+    "id": "1006",
+    "title": "RUNBOOK-002: Observability Stack Failover",
+    "spaceKey": "INFRA",
+    "version": 2,
+    "updatedAt": "2026-10-10T10:30:00Z",
+    "labels": ["runbook", "observability", "grafana"],
+    "excerpt": "Failover procedure for Grafana/Loki/Tempo stack. Prometheus remote write to secondary. Alert routing during migration. Dashboard import/export.",
+    "url": "https://company.atlassian.net/wiki/spaces/INFRA/pages/1006"
+  },
+  {
+    "id": "1007",
+    "title": "ADR-003: Auth Service OAuth 2.1",
+    "spaceKey": "ARCH",
+    "version": 2,
+    "updatedAt": "2026-11-05T13:00:00Z",
+    "labels": ["adr", "auth", "oauth"],
+    "excerpt": "Adopt OAuth 2.1 for Auth Service. PKCE mandatory for all clients. Token exchange for service-to-service. Deprecate implicit flow by Q1 2027.",
+    "url": "https://company.atlassian.net/wiki/spaces/ARCH/pages/1007"
+  },
+  {
+    "id": "1008",
+    "title": "SPEC-044: Rate Limiting Algorithm",
+    "spaceKey": "PLAT",
+    "version": 1,
+    "updatedAt": "2026-09-01T09:00:00Z",
+    "labels": ["spec", "platform", "rate-limiting"],
+    "excerpt": "Token bucket algorithm with Redis-backed distributed state. Per-tenant quotas with burst allowance. Integration with API Gateway (Kong).",
+    "url": "https://company.atlassian.net/wiki/spaces/PLAT/pages/1008"
+  },
+  {
+    "id": "1009",
+    "title": "RUNBOOK-003: CI/CD Pipeline Deploy",
+    "spaceKey": "INFRA",
+    "version": 6,
+    "updatedAt": "2026-11-20T14:00:00Z",
+    "labels": ["runbook", "cicd", "deploy"],
+    "excerpt": "Standard deployment pipeline: Build → Test → Staging → Canary → Production. Feature flags via LaunchDarkly. Automated rollback on error rate >1%.",
+    "url": "https://company.atlassian.net/wiki/spaces/INFRA/pages/1009"
+  },
+  {
+    "id": "1010",
+    "title": "ADR-004: GraphQL Federation Gateway",
+    "spaceKey": "ARCH",
+    "version": 1,
+    "updatedAt": "2026-11-25T11:00:00Z",
+    "labels": ["adr", "graphql", "federation"],
+    "excerpt": "Apollo Router as federation gateway. Subgraph schema registry with CI validation. Entity resolution via @key directives. Observability via OpenTelemetry.",
+    "url": "https://company.atlassian.net/wiki/spaces/ARCH/pages/1010"
+  },
+  {
+    "id": "1011",
+    "title": "SPEC-045: Design System v2 Tokens",
+    "spaceKey": "DESIGN",
+    "version": 3,
+    "updatedAt": "2026-11-18T15:30:00Z",
+    "labels": ["spec", "design-system", "tokens"],
+    "excerpt": "Design token specification for Design System v2. Color, spacing, typography, motion tokens. Figma ↔ code sync via Style Dictionary. Platform-agnostic JSON format.",
+    "url": "https://company.atlassian.net/wiki/spaces/DESIGN/pages/1011"
+  },
+  {
+    "id": "1012",
+    "title": "RUNBOOK-004: Vault Secret Rotation",
+    "spaceKey": "INFRA",
+    "version": 2,
+    "updatedAt": "2026-11-12T09:00:00Z",
+    "labels": ["runbook", "vault", "secrets"],
+    "excerpt": "Automated secret rotation for HashiCorp Vault. Dynamic database credentials. Kubernetes auth method. Rotation schedule: 30d for DB, 90d for API keys.",
+    "url": "https://company.atlassian.net/wiki/spaces/INFRA/pages/1012"
+  },
+  {
+    "id": "1013",
+    "title": "SPEC-046: App Store Compliance Checklist",
+    "spaceKey": "MOB",
+    "version": 2,
+    "updatedAt": "2026-11-22T10:00:00Z",
+    "labels": ["spec", "mobile", "app-store", "compliance"],
+    "excerpt": "iOS App Store & Google Play compliance checklist. Privacy manifest, ATT, data deletion, subscription management. Automated validation in CI.",
+    "url": "https://company.atlassian.net/wiki/spaces/MOB/pages/1013"
+  },
+  {
+    "id": "1014",
+    "title": "ADR-005: Disaster Recovery Strategy",
+    "spaceKey": "ARCH",
+    "version": 1,
+    "updatedAt": "2026-10-15T14:00:00Z",
+    "labels": ["adr", "disaster-recovery", "dr"],
+    "excerpt": "Multi-region active-passive DR. RPO: 5min (async replication), RTO: 30min. Cross-region Aurora Global Database. Terraform-managed failover.",
+    "url": "https://company.atlassian.net/wiki/spaces/ARCH/pages/1014"
+  }
+]

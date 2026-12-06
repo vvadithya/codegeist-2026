@@ -1,3 +1,7 @@
+/**
+ * @fileoverview Forge UI Kit resolver for the Jira Project Page Risk Radar dashboard.
+ * Serves viewer-scoped risk snapshots, on-demand sync, and per-user acknowledge/dismiss actions.
+ */
 import { makeResolver } from '@forge/resolver';
 import { recomputeProject } from '../functions/triggers/nightlyRiskRecompute';
 import { demoSnapshot } from '../risk/demoSnapshot';

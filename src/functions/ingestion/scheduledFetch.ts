@@ -1,3 +1,7 @@
+/**
+ * @fileoverview Authenticated Jira, Confluence, and optional Bitbucket ingestion pipeline.
+ * Discovers the active tenant base URL dynamically and normalizes source payloads for the risk engine.
+ */
 import api, { route, storage } from '@forge/api';
 import { getConfiguredProjects, getProjectMappings, type ProjectMapping } from '../../storage/riskConfig';
 import type {
@@ -9,12 +13,15 @@ import type {
 import {
   fetchWithRetry,
   formatError,
+  isValidBitbucketRepo,
+  isValidIssueKey,
+  isValidProjectKey,
   normalizeProjectKey,
   setCachedSource,
   type SourceFetchResult,
 } from './shared';
 
-export const DEFAULT_SITE_URL = 'https://one-atlas-glbw.atlassian.net';
+export const DEFAULT_SITE_URL = 'https://your-site.atlassian.net';
 export const SITE_URL_STORAGE_KEY = 'config:site-url';
 
 export interface ProjectSyncAvailability {
@@ -146,10 +153,6 @@ export async function syncProject(projectKeyInput: string): Promise<ProjectSyncR
     errors,
   };
 
-  console.log(
-    `Sync ${result.projectKey}: fetched ${result.epics.length} issues, ${result.pages.length} pages, ${result.deployments.length} deployments, ${result.graphEdges.length} edges, availability=${JSON.stringify(result.availability)}, errors=${JSON.stringify(result.errors)}`,
-  );
-
   const edgeRelationships: Record<string, number> = {};
   let crossProjectEdges = 0;
   for (const edge of result.graphEdges) {
@@ -159,26 +162,19 @@ export async function syncProject(projectKeyInput: string): Promise<ProjectSyncR
     }
   }
   const epicCount = result.epics.filter((e) => e.issueType?.toLowerCase() === 'epic').length;
-  console.log(
-    `SYNC_DIAGNOSTICS ${JSON.stringify({
+
+  console.info(
+    `[RiskRadar] sync ${JSON.stringify({
       projectKey: result.projectKey,
       epicCount,
       totalIssues: result.epics.length,
+      pages: result.pages.length,
+      deployments: result.deployments.length,
+      graphEdges: result.graphEdges.length,
       edgeRelationships,
       crossProjectEdges,
-      sampleEdges: result.graphEdges.slice(0, 3).map((e) => ({
-        from: e.source.id,
-        to: e.target.id,
-        rel: e.relationship,
-        targetType: e.target.type,
-      })),
-      pageSpaces: Array.from(new Set(result.pages.map((p) => p.spaceKey))),
-      samplePages: result.pages.slice(0, 3).map((p) => ({
-        id: p.id,
-        space: p.spaceKey,
-        title: p.title,
-        labels: p.labels,
-      })),
+      availability: result.availability,
+      errors: result.errors,
     })}`,
   );
 
@@ -204,6 +200,14 @@ export async function fetchJiraProjectData(
   projectKey: string,
   baseUrl: string,
 ): Promise<SourceFetchResult<{ epics: JiraEpic[]; graphEdges: GraphDependencyEdge[] }>> {
+  if (!isValidProjectKey(projectKey)) {
+    return {
+      available: false,
+      data: { epics: [], graphEdges: [] },
+      error: `Invalid Jira project key: ${projectKey}`,
+    };
+  }
+
   try {
     const epicJql = `project = "${projectKey}" AND issuetype = Epic ORDER BY updated DESC`;
     const issues = await searchJiraIssues(epicJql, 100);
@@ -237,8 +241,12 @@ export async function fetchJiraProjectData(
           graphEdges.push(edge);
         }
 
-        if (!issueKeys.has(edge.source.id)) linkedKeysToHydrate.add(edge.source.id);
-        if (!issueKeys.has(edge.target.id)) linkedKeysToHydrate.add(edge.target.id);
+        if (!issueKeys.has(edge.source.id) && isValidIssueKey(edge.source.id)) {
+          linkedKeysToHydrate.add(edge.source.id);
+        }
+        if (!issueKeys.has(edge.target.id) && isValidIssueKey(edge.target.id)) {
+          linkedKeysToHydrate.add(edge.target.id);
+        }
       }
     }
 
@@ -489,9 +497,17 @@ export async function fetchBitbucketDeployments(
     };
   }
 
+  if (!isValidBitbucketRepo(repository)) {
+    return {
+      available: false,
+      data: [],
+      error: `Invalid Bitbucket repository format: ${repository}`,
+    };
+  }
+
   try {
-    const [workspace, repoSlug] = repository.split('/');
-    const url = `https://api.bitbucket.org/2.0/repositories/${workspace}/${repoSlug}/deployments?pagelen=50`;
+    const [workspace, repoSlug] = repository.trim().split('/');
+    const url = `https://api.bitbucket.org/2.0/repositories/${encodeURIComponent(workspace)}/${encodeURIComponent(repoSlug)}/deployments?pagelen=50`;
     const response = await fetchWithRetry(
       () =>
         api.fetch(url, {

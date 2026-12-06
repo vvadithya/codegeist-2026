@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import deployments from '../../resources/mocks/bitbucket-deployments.json';
-import sampleSnapshot from '../../resources/mocks/expected-risks.json';
-import epics from '../../resources/mocks/jira-epics.json';
+import deployments from '../../fixtures/bitbucket-deployments.json';
+import sampleSnapshot from '../../fixtures/expected-risks.json';
+import epics from '../../fixtures/jira-epics.json';
 import { computeRiskSnapshot } from '../risk/engine';
 import type { BitbucketDeployment, RiskSnapshot } from '../types';
 import { handler, type DashboardSnapshot } from './dashboardResolver';

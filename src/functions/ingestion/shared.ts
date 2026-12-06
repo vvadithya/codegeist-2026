@@ -18,6 +18,24 @@ interface DedupeRecord {
 }
 
 const DEFAULT_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,19}$/;
+const ISSUE_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,19}-\d+$/;
+const BITBUCKET_REPO_PATTERN = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
+
+export function isValidProjectKey(projectKey: string): boolean {
+  return PROJECT_KEY_PATTERN.test(projectKey.trim().toUpperCase());
+}
+
+export function isValidIssueKey(issueKey: string): boolean {
+  return ISSUE_KEY_PATTERN.test(issueKey.trim().toUpperCase());
+}
+
+export function isValidBitbucketRepo(repository: string): boolean {
+  const trimmed = repository.trim();
+  if (!BITBUCKET_REPO_PATTERN.test(trimmed)) return false;
+  const [workspace, slug] = trimmed.split('/');
+  return workspace !== '.' && workspace !== '..' && slug !== '.' && slug !== '..';
+}
 
 export function normalizeProjectKey(projectKey: string): string {
   return projectKey.trim().toUpperCase();

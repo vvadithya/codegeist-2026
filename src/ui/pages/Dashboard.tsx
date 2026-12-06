@@ -1,3 +1,6 @@
+/**
+ * @fileoverview Main Jira Project Sidebar UI Kit dashboard for Cross-Project Risk Radar.
+ */
 import { useState } from 'react';
 import { Button, Inline, Lozenge, SectionMessage, Spinner, Stack, Text } from '@forge/react';
 import type { RiskSeverity } from '../../types';

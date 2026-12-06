@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toSafeHttpsUrl } from '../../risk/rules/shared';
 import { setProjectMappings } from '../../storage/riskConfig';
 import { getRiskSnapshot, setRiskSnapshot } from '../../storage/riskSnapshots';
 import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import { handler as bitbucketHandler } from './bitbucketDeployment';
 import { handler as confluenceHandler } from './confluencePageUpdated';
 import { handler as jiraHandler } from './jiraIssueUpdated';
-import { syncProject } from './scheduledFetch';
+import { fetchBitbucketDeployments, fetchJiraProjectData, syncProject } from './scheduledFetch';
 import { cacheKeyFor, isEventProcessed, markEventProcessed } from './shared';
 
 const { kvRecords, entityRecords, jiraMock, confluenceMock } = vi.hoisted(() => ({
@@ -275,5 +276,31 @@ describe('live syncProject and recomputeProject', () => {
 
     const refreshed = await getRiskSnapshot('PLAT');
     expect(refreshed?.risks.some((r) => r.category === 'single_point_of_failure')).toBe(true);
+  });
+
+  it('rejects JQL injection keys, Bitbucket path traversal repos, and unsafe URLs', async () => {
+    const prevToken = process.env.BITBUCKET_ACCESS_TOKEN;
+    process.env.BITBUCKET_ACCESS_TOKEN = 'test-token';
+    try {
+      const jiraRes = await fetchJiraProjectData('PLAT" OR project != "', 'https://example.atlassian.net');
+      expect(jiraRes.available).toBe(false);
+      expect(jiraRes.error).toContain('Invalid Jira project key');
+
+      const bbRes = await fetchBitbucketDeployments({
+        projectKey: 'PLAT',
+        repository: '../admin/repo',
+      });
+      expect(bbRes.available).toBe(false);
+      expect(bbRes.error).toContain('Invalid Bitbucket repository format');
+
+      expect(toSafeHttpsUrl('javascript:alert(1)')).toBeNull();
+      expect(toSafeHttpsUrl('http://example.com/browse/PLAT-1')).toBeNull();
+      expect(toSafeHttpsUrl('https://example.atlassian.net/browse/PLAT-1')).toBe(
+        'https://example.atlassian.net/browse/PLAT-1',
+      );
+    } finally {
+      if (prevToken === undefined) delete process.env.BITBUCKET_ACCESS_TOKEN;
+      else process.env.BITBUCKET_ACCESS_TOKEN = prevToken;
+    }
   });
 });

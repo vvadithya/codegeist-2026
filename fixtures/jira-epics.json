@@ -1,0 +1,182 @@
+[
+  {
+    "key": "PLAT-123",
+    "summary": "Platform API v3 Rewrite",
+    "status": "In Progress",
+    "fixVersions": ["v3.0"],
+    "assignee": { "accountId": "5b10a2d45e...", "displayName": "Alice Chen" },
+    "updated": "2026-12-01T14:30:00Z",
+    "customFields": {
+      "customfield_10042": 8,
+      "customfield_10043": "Platform"
+    }
+  },
+  {
+    "key": "PLAT-124",
+    "summary": "Database Migration to Aurora",
+    "status": "In Progress",
+    "fixVersions": ["v2.5"],
+    "assignee": { "accountId": "5b10a2d45e...", "displayName": "Alice Chen" },
+    "updated": "2026-11-28T09:15:00Z",
+    "customFields": {
+      "customfield_10042": 5,
+      "customfield_10043": "Platform"
+    }
+  },
+  {
+    "key": "MOB-201",
+    "summary": "Mobile App iOS 18 Support",
+    "status": "In Progress",
+    "fixVersions": ["v4.2"],
+    "assignee": { "accountId": "6c20b3e56f...", "displayName": "Bob Martinez" },
+    "updated": "2026-12-02T11:00:00Z",
+    "customFields": {
+      "customfield_10042": 13,
+      "customfield_10043": "Mobile"
+    }
+  },
+  {
+    "key": "MOB-202",
+    "summary": "Push Notification Redesign",
+    "status": "To Do",
+    "fixVersions": ["v4.3"],
+    "assignee": null,
+    "updated": "2026-11-15T16:45:00Z",
+    "customFields": {
+      "customfield_10042": 0,
+      "customfield_10043": "Mobile"
+    }
+  },
+  {
+    "key": "INFRA-301",
+    "summary": "Kubernetes Cluster Upgrade 1.28→1.29",
+    "status": "In Progress",
+    "fixVersions": ["infra-2026-Q4"],
+    "assignee": { "accountId": "7d30c4f67a...", "displayName": "Carol Kim" },
+    "updated": "2026-11-30T13:20:00Z",
+    "customFields": {
+      "customfield_10042": 3,
+      "customfield_10043": "Infrastructure"
+    }
+  },
+  {
+    "key": "INFRA-302",
+    "summary": "Observability Stack Migration (Datadog→Grafana)",
+    "status": "In Progress",
+    "fixVersions": ["infra-2026-Q4"],
+    "assignee": { "accountId": "7d30c4f67a...", "displayName": "Carol Kim" },
+    "updated": "2026-11-25T10:00:00Z",
+    "customFields": {
+      "customfield_10042": 7,
+      "customfield_10043": "Infrastructure"
+    }
+  },
+  {
+    "key": "PLAT-125",
+    "summary": "Auth Service OAuth 2.1 Compliance",
+    "status": "In Progress",
+    "fixVersions": ["v3.0"],
+    "assignee": { "accountId": "8e40d5g78b...", "displayName": "David Park" },
+    "updated": "2026-12-02T08:30:00Z",
+    "customFields": {
+      "customfield_10042": 11,
+      "customfield_10043": "Platform"
+    }
+  },
+  {
+    "key": "MOB-203",
+    "summary": "Offline-First Architecture",
+    "status": "In Progress",
+    "fixVersions": ["v4.2"],
+    "assignee": { "accountId": "6c20b3e56f...", "displayName": "Bob Martinez" },
+    "updated": "2026-11-29T15:45:00Z",
+    "customFields": {
+      "customfield_10042": 9,
+      "customfield_10043": "Mobile"
+    }
+  },
+  {
+    "key": "INFRA-303",
+    "summary": "CI/CD Pipeline Standardization",
+    "status": "Done",
+    "fixVersions": ["infra-2026-Q3"],
+    "assignee": { "accountId": "7d30c4f67a...", "displayName": "Carol Kim" },
+    "updated": "2026-10-15T12:00:00Z",
+    "customFields": {
+      "customfield_10042": 0,
+      "customfield_10043": "Infrastructure"
+    }
+  },
+  {
+    "key": "PLAT-126",
+    "summary": "Rate Limiting Overhaul",
+    "status": "To Do",
+    "fixVersions": ["v3.1"],
+    "assignee": null,
+    "updated": "2026-11-01T09:00:00Z",
+    "customFields": {
+      "customfield_10042": 0,
+      "customfield_10043": "Platform"
+    }
+  },
+  {
+    "key": "MOB-204",
+    "summary": "App Store Compliance Audit",
+    "status": "In Progress",
+    "fixVersions": ["v4.2"],
+    "assignee": { "accountId": "9f50e6h89c...", "displayName": "Emma Wilson" },
+    "updated": "2026-12-01T16:20:00Z",
+    "customFields": {
+      "customfield_10042": 4,
+      "customfield_10043": "Mobile"
+    }
+  },
+  {
+    "key": "INFRA-304",
+    "summary": "Disaster Recovery Runbook Automation",
+    "status": "To Do",
+    "fixVersions": ["infra-2027-Q1"],
+    "assignee": null,
+    "updated": "2026-10-20T11:30:00Z",
+    "customFields": {
+      "customfield_10042": 0,
+      "customfield_10043": "Infrastructure"
+    }
+  },
+  {
+    "key": "PLAT-127",
+    "summary": "GraphQL Federation Gateway",
+    "status": "In Progress",
+    "fixVersions": ["v3.0"],
+    "assignee": { "accountId": "5b10a2d45e...", "displayName": "Alice Chen" },
+    "updated": "2026-11-27T14:10:00Z",
+    "customFields": {
+      "customfield_10042": 6,
+      "customfield_10043": "Platform"
+    }
+  },
+  {
+    "key": "MOB-205",
+    "summary": "Design System v2 Rollout",
+    "status": "In Progress",
+    "fixVersions": ["v4.3"],
+    "assignee": { "accountId": "9f50e6h89c...", "displayName": "Emma Wilson" },
+    "updated": "2026-11-26T09:45:00Z",
+    "customFields": {
+      "customfield_10042": 12,
+      "customfield_10043": "Mobile"
+    }
+  },
+  {
+    "key": "INFRA-305",
+    "summary": "Secret Management Vault Migration",
+    "status": "In Progress",
+    "fixVersions": ["infra-2026-Q4"],
+    "assignee": { "accountId": "7d30c4f67a...", "displayName": "Carol Kim" },
+    "updated": "2026-11-29T11:30:00Z",
+    "customFields": {
+      "customfield_10042": 2,
+      "customfield_10043": "Infrastructure"
+    }
+  }
+]
