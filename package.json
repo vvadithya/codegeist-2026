@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest run src/ui src/resolvers",
+    "seed:demo": "node scripts/seed-demo.mjs",
     "forge:deploy": "forge deploy",
     "forge:deploy:staging": "forge deploy -e staging",
     "forge:deploy:prod": "forge deploy -e production",

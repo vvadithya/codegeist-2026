@@ -7,8 +7,10 @@ All architecture specs, competition strategy notes, submission materials, and te
 - [Forge & APIs Reference](architecture/forge-and-apis.md) — Forge endpoints, scopes, and API integration notes.
 
 ## Submission & Demo
-- [Demo Script & Checklist](submission/demo-script.md) — 4:30 YouTube walkthrough script and pre-submission checklist.
+- [Devpost & Marketplace Copy-Paste Pack](submission/devpost-copy-paste.md) — Ready-to-paste Devpost story, bonus track proof, Marketplace copy, and judge setup steps.
+- [Demo Script & Checklist](submission/demo-script.md) — 4:15 word-for-word YouTube teleprompter script and pre-submission checklist.
 - [Submission Write-Up](submission/demo-writeup.md) — Devpost submission write-up, architecture overview, and judge setup guide.
+- **1-Command Live Demo Seeder:** `npm run seed:demo -- --dry-run` (`scripts/seed-demo.mjs`) seeds multi-project epics, 3-hop blockers, overdue versions, and a linked Confluence ADR.
 
 ## Codegeist 2026 Strategy
 - [Winning Master Strategy & Roadmap](../resources/winning-plan/00-master-strategy.md) — 6-pillar Codegeist 2026 winning strategy, gap audit, technical blueprint, and execution schedule.
