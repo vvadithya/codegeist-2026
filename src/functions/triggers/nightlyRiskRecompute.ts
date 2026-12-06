@@ -1,54 +1,148 @@
-import { computeRiskSnapshot } from '../../risk/engine';
-import { getRiskSnapshot, setRiskSnapshot, getAllRiskSnapshots } from '../../storage/riskSnapshots';
-import { getDismissedRiskIds } from '../../storage/userDismissals';
-import { getProjectRuleConfig } from '../../storage/riskConfig';
-import { JiraEpic, ConfluencePage, BitbucketDeployment, GraphDependencyEdge } from '../../types/ingestion';
 import { storage } from '@forge/api';
+import { computeRiskSnapshot } from '../../risk/engine';
+import { getConfiguredProjects, getProjectMappings, getProjectRuleConfig } from '../../storage/riskConfig';
+import { getRiskSnapshot, setRiskSnapshot } from '../../storage/riskSnapshots';
+import type { RiskSnapshot } from '../../types';
+import type {
+  BitbucketDeployment,
+  ConfluencePage,
+  GraphDependencyEdge,
+  JiraEpic,
+} from '../../types/ingestion';
+import {
+  DEFAULT_SITE_URL,
+  SITE_URL_STORAGE_KEY,
+  syncProject,
+  type ProjectSyncAvailability,
+} from '../ingestion/scheduledFetch';
+import { getCachedSource, normalizeProjectKey } from '../ingestion/shared';
+
+const RECOMPUTE_LOCK_KEY = 'lock:recompute';
+const RECOMPUTE_LOCK_TTL_MS = 10 * 60 * 1000;
+
+export interface RecomputeProjectOptions {
+  forceFetch?: boolean;
+}
+
+export interface RecomputeProjectResult {
+  ok: boolean;
+  projectKey: string;
+  baseUrl: string;
+  computedAt?: string;
+  riskCount: number;
+  verifiedReadBack: boolean;
+  skippedOverwrite?: boolean;
+  snapshot: RiskSnapshot | null;
+  availability: ProjectSyncAvailability;
+  errors: Record<string, string>;
+}
 
 export async function handler(): Promise<void> {
-  try {
-    console.log('Starting nightly risk recomputation...');
+  const lockAcquired = await acquireLock();
+  if (!lockAcquired) {
+    console.warn('Skipping scheduled risk recomputation: another run is still active.');
+    return;
+  }
 
+  try {
+    console.log('Starting scheduled risk recomputation...');
     const projects = await getConfiguredProjects();
     let successCount = 0;
     let failureCount = 0;
 
     for (const projectKey of projects) {
       try {
-        await recomputeProject(projectKey);
-        successCount++;
+        const result = await recomputeProject(projectKey, { forceFetch: true });
+        if (result.ok) {
+          successCount++;
+          console.log(
+            `Recompute succeeded for ${result.projectKey}: ${result.riskCount} risks at ${result.computedAt}`,
+          );
+        } else {
+          failureCount++;
+          console.error(`Recompute skipped/failed for ${result.projectKey}:`, result.errors);
+        }
       } catch (error) {
-        console.error(`Nightly recompute failed for ${projectKey}:`, error);
         failureCount++;
+        console.error(`Scheduled recompute failed for ${projectKey}:`, error);
       }
     }
 
-    console.log(`Nightly risk recomputation completed: ${successCount} succeeded, ${failureCount} failed`);
-  } catch (error) {
-    console.error('Nightly risk recomputation handler failed:', error);
+    console.log(`Scheduled risk recomputation completed: ${successCount} succeeded, ${failureCount} failed`);
+  } finally {
+    await releaseLock();
   }
 }
 
-async function getConfiguredProjects(): Promise<string[]> {
-  try {
-    const config = await storage.get<string[]>('config:projects');
-    return config || ['PLAT', 'MOB', 'INFRA'];
-  } catch {
-    return ['PLAT', 'MOB', 'INFRA'];
-  }
-}
+export async function recomputeProject(
+  projectKeyInput: string,
+  options: RecomputeProjectOptions = {},
+): Promise<RecomputeProjectResult> {
+  const projectKey = normalizeProjectKey(projectKeyInput);
+  const previousSnapshot = await getRiskSnapshot(projectKey);
 
-async function recomputeProject(projectKey: string): Promise<void> {
-  const [epics, pages, deployments, graphEdges, dismissedRiskIds, ruleConfigs] = await Promise.all([
-    getCachedEpics(projectKey),
-    getCachedPages(projectKey),
-    getCachedDeployments(projectKey),
-    getCachedGraphEdges(projectKey),
-    getDismissedRiskIds('system'), // System dismissals (none for now)
+  let epics = options.forceFetch ? null : await getCachedSource<JiraEpic[]>('jira-epics', projectKey);
+  let pages = options.forceFetch ? null : await getCachedSource<ConfluencePage[]>('confluence-pages', projectKey);
+  let deployments = options.forceFetch
+    ? null
+    : await getCachedSource<BitbucketDeployment[]>('bitbucket-deployments', projectKey);
+  let graphEdges = options.forceFetch
+    ? null
+    : await getCachedSource<GraphDependencyEdge[]>('graph-edges', projectKey);
+
+  let baseUrl = ((await storage.get(SITE_URL_STORAGE_KEY)) as string | undefined) || DEFAULT_SITE_URL;
+  let availability: ProjectSyncAvailability = {
+    jira: epics !== null,
+    confluence: pages !== null,
+    bitbucket: deployments !== null,
+    graph: graphEdges !== null,
+  };
+  let errors: Record<string, string> = {};
+
+  if (options.forceFetch || epics === null || graphEdges === null) {
+    const syncResult = await syncProject(projectKey);
+    baseUrl = syncResult.baseUrl;
+    availability = syncResult.availability;
+    errors = syncResult.errors;
+
+    if (syncResult.availability.jira) {
+      epics = syncResult.epics;
+      graphEdges = syncResult.graphEdges;
+    } else if (previousSnapshot) {
+      return {
+        ok: false,
+        projectKey,
+        baseUrl,
+        computedAt: previousSnapshot.computedAt,
+        riskCount: previousSnapshot.risks.length,
+        verifiedReadBack: true,
+        skippedOverwrite: true,
+        snapshot: previousSnapshot,
+        availability,
+        errors,
+      };
+    }
+
+    pages = syncResult.availability.confluence
+      ? syncResult.pages
+      : (await getCachedSource<ConfluencePage[]>('confluence-pages', projectKey)) || [];
+    deployments = syncResult.availability.bitbucket
+      ? syncResult.deployments
+      : (await getCachedSource<BitbucketDeployment[]>('bitbucket-deployments', projectKey)) || [];
+  }
+
+  const [ruleConfigs, mappings] = await Promise.all([
     getProjectRuleConfig(projectKey),
+    getProjectMappings(),
   ]);
 
-  const ruleConfigMap = new Map(ruleConfigs.map((c) => [c.ruleId, { enabled: c.enabled }]));
+  const ruleConfigMap = new Map(ruleConfigs.map((c) => [c.ruleId, c]));
+  const projectRepoMap: Record<string, string> = {};
+  const projectSpaceMap: Record<string, string[]> = {};
+  for (const mapping of mappings) {
+    if (mapping.repository) projectRepoMap[mapping.projectKey] = mapping.repository;
+    if (mapping.spaceKeys?.length) projectSpaceMap[mapping.projectKey] = mapping.spaceKeys;
+  }
 
   const snapshot = await computeRiskSnapshot({
     projectKey,
@@ -56,41 +150,87 @@ async function recomputeProject(projectKey: string): Promise<void> {
     pages: pages || [],
     deployments: deployments || [],
     graphEdges: graphEdges || [],
-    dismissedRiskIds,
+    // Keep shared snapshot viewer-neutral; personal dismissals are applied per user on read.
+    dismissedRiskIds: new Set(),
     ruleConfigs: ruleConfigMap,
+    siteUrl: baseUrl,
+    previousSnapshot,
+    sourceAvailability: {
+      confluence: availability.confluence,
+      bitbucket: availability.bitbucket,
+      graph: availability.graph,
+    },
+    projectRepoMap,
+    projectSpaceMap,
   });
 
   await setRiskSnapshot(snapshot);
+  const storedSnapshot = await getRiskSnapshot(projectKey);
+  const verifiedReadBack = Boolean(
+    storedSnapshot && storedSnapshot.computedAt === snapshot.computedAt,
+  );
+  const activeSnapshot = storedSnapshot ?? snapshot;
+
+  console.log(
+    `CP2_SNAPSHOT_SUMMARY ${JSON.stringify({
+      projectKey,
+      ok: availability.jira && verifiedReadBack,
+      verifiedReadBack,
+      computedAt: activeSnapshot.computedAt,
+      riskCount: activeSnapshot.risks.length,
+      fetchedCounts: {
+        epics: (epics || []).length,
+        pages: (pages || []).length,
+        deployments: (deployments || []).length,
+        graphEdges: (graphEdges || []).length,
+      },
+      availability,
+      errors,
+      summary: activeSnapshot.summary,
+      topRisks: activeSnapshot.risks.slice(0, 3).map((risk) => ({
+        id: risk.id,
+        category: risk.category,
+        severity: risk.severity,
+        title: risk.title,
+        sourceUrl: risk.evidence.find((e) => e.url && !e.url.includes('/ex/graphql'))?.url || risk.evidence[0]?.url || null,
+      })),
+    })}`,
+  );
+
+  return {
+    ok: availability.jira && verifiedReadBack,
+    projectKey,
+    baseUrl,
+    computedAt: snapshot.computedAt,
+    riskCount: snapshot.risks.length,
+    verifiedReadBack,
+    snapshot: activeSnapshot,
+    availability,
+    errors,
+  };
 }
 
-async function getCachedEpics(projectKey: string): Promise<JiraEpic[] | null> {
+async function acquireLock(nowMs = Date.now()): Promise<boolean> {
   try {
-    return await storage.get<JiraEpic[]>(`cache:jira-epics:${projectKey}`);
-  } catch {
-    return null;
+    const existing = (await storage.get(RECOMPUTE_LOCK_KEY)) as { expiresAt?: number } | undefined;
+    if (existing && typeof existing.expiresAt === 'number' && existing.expiresAt > nowMs) {
+      return false;
+    }
+    await storage.set(RECOMPUTE_LOCK_KEY, {
+      acquiredAt: new Date(nowMs).toISOString(),
+      expiresAt: nowMs + RECOMPUTE_LOCK_TTL_MS,
+    });
+    return true;
+  } catch (error) {
+    console.error('Failed to acquire recompute lock:', error);
+    return true;
   }
 }
 
-async function getCachedPages(projectKey: string): Promise<ConfluencePage[] | null> {
+async function releaseLock(): Promise<void> {
   try {
-    return await storage.get<ConfluencePage[]>(`cache:confluence-pages:${projectKey}`);
-  } catch {
-    return null;
-  }
-}
-
-async function getCachedDeployments(projectKey: string): Promise<BitbucketDeployment[] | null> {
-  try {
-    return await storage.get<BitbucketDeployment[]>(`cache:bitbucket-deployments:${projectKey}`);
-  } catch {
-    return null;
-  }
-}
-
-async function getCachedGraphEdges(projectKey: string): Promise<GraphDependencyEdge[] | null> {
-  try {
-    return await storage.get<GraphDependencyEdge[]>(`cache:graph-edges:${projectKey}`);
-  } catch {
-    return null;
+    await storage.delete(RECOMPUTE_LOCK_KEY);
+  } catch (error) {
+    console.error('Failed to release recompute lock:', error);
   }
 }

@@ -1,0 +1,227 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setProjectMappings } from '../../storage/riskConfig';
+import { getRiskSnapshot, setRiskSnapshot } from '../../storage/riskSnapshots';
+import { recomputeProject } from '../triggers/nightlyRiskRecompute';
+import { handler as bitbucketHandler } from './bitbucketDeployment';
+import { handler as confluenceHandler } from './confluencePageUpdated';
+import { handler as jiraHandler } from './jiraIssueUpdated';
+import { syncProject } from './scheduledFetch';
+import { cacheKeyFor, isEventProcessed, markEventProcessed } from './shared';
+
+const { kvRecords, entityRecords, jiraMock, confluenceMock } = vi.hoisted(() => ({
+  kvRecords: new Map<string, unknown>(),
+  entityRecords: new Map<string, Map<string, unknown>>(),
+  jiraMock: vi.fn(),
+  confluenceMock: vi.fn(),
+}));
+
+vi.mock('@forge/api', () => {
+  const apiObj = {
+    asApp: () => ({
+      requestJira: jiraMock,
+      requestConfluence: confluenceMock,
+    }),
+    fetch: vi.fn(),
+  };
+  return {
+    default: apiObj,
+    route: (strings: TemplateStringsArray, ...values: unknown[]) =>
+      strings.reduce((acc, str, idx) => acc + str + (values[idx] ?? ''), ''),
+    storage: {
+      get: async (key: string) => kvRecords.get(key),
+      set: async (key: string, value: unknown) => {
+        kvRecords.set(key, value);
+      },
+      delete: async (key: string) => {
+        kvRecords.delete(key);
+      },
+      entity: (name: string) => {
+        let map = entityRecords.get(name);
+        if (!map) {
+          map = new Map<string, unknown>();
+          entityRecords.set(name, map);
+        }
+        return {
+          get: async (key: string) => map!.get(key),
+          set: async (key: string, value: unknown) => {
+            map!.set(key, value);
+          },
+          delete: async (key: string) => {
+            map!.delete(key);
+          },
+        };
+      },
+    },
+  };
+});
+
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : 'ERR',
+    headers: { get: () => null },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+beforeEach(() => {
+  kvRecords.clear();
+  entityRecords.clear();
+  jiraMock.mockReset();
+  confluenceMock.mockReset();
+});
+
+describe('ingestion deduplication and cache invalidation', () => {
+  it('enforces a 24-hour deduplication window', async () => {
+    const t0 = Date.parse('2026-12-07T00:00:00Z');
+    await markEventProcessed('evt-1', 24 * 60 * 60 * 1000, t0);
+
+    expect(await isEventProcessed('evt-1', t0 + 60_000)).toBe(true);
+    expect(await isEventProcessed('evt-1', t0 + 24 * 60 * 60 * 1000 + 1)).toBe(false);
+  });
+
+  it('invalidates project-keyed caches on Jira, Confluence, and Bitbucket updates idempotently', async () => {
+    await setProjectMappings([{ projectKey: 'PLAT', spaceKeys: ['ARCH'], repository: 'org/api' }]);
+    kvRecords.set(cacheKeyFor('jira-epics', 'PLAT'), [{ key: 'PLAT-1' }]);
+    kvRecords.set(cacheKeyFor('confluence-pages', 'PLAT'), [{ id: '101' }]);
+    kvRecords.set(cacheKeyFor('bitbucket-deployments', 'PLAT'), [{ id: 'd1' }]);
+
+    await jiraHandler({
+      webhookEvent: 'jira:issue_updated',
+      timestamp: 100,
+      issue: { id: '1', key: 'PLAT-1', fields: {} },
+      changelog: { items: [{ field: 'status', fromString: 'To Do', toString: 'In Progress' }] },
+    });
+    expect(kvRecords.has(cacheKeyFor('jira-epics', 'PLAT'))).toBe(false);
+
+    // Duplicate event does not re-invalidate
+    kvRecords.set(cacheKeyFor('jira-epics', 'PLAT'), [{ key: 'PLAT-1' }]);
+    await jiraHandler({
+      webhookEvent: 'jira:issue_updated',
+      timestamp: 100,
+      issue: { id: '1', key: 'PLAT-1', fields: {} },
+      changelog: { items: [{ field: 'status', fromString: 'To Do', toString: 'In Progress' }] },
+    });
+    expect(kvRecords.has(cacheKeyFor('jira-epics', 'PLAT'))).toBe(true);
+
+    await confluenceHandler({
+      event: 'page_updated',
+      timestamp: 200,
+      page: { id: '101', title: 'ADR', version: { number: 2 }, space: { key: 'ARCH' } },
+    });
+    expect(kvRecords.has(cacheKeyFor('confluence-pages', 'PLAT'))).toBe(false);
+
+    await bitbucketHandler({
+      eventKey: 'deployment_updated',
+      date: '2026-12-07T00:00:00Z',
+      deployment: {
+        id: 'd1',
+        environment: { name: 'PROD', type: 'production' },
+        version: { name: 'v1.0' },
+        state: { name: 'SUCCESSFUL' },
+        repository: { full_name: 'org/api' },
+      },
+    });
+    expect(kvRecords.has(cacheKeyFor('bitbucket-deployments', 'PLAT'))).toBe(false);
+  });
+});
+
+describe('live syncProject and recomputeProject', () => {
+  it('fetches paginated Jira + Confluence data, writes snapshot, and preserves previous snapshot on Jira failure', async () => {
+    jiraMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+      if (url.includes('/serverInfo')) {
+        return jsonResponse({ baseUrl: 'https://one-atlas-glbw.atlassian.net' });
+      }
+      if (url.includes('/search/jql')) {
+        const parsed = init?.body ? (JSON.parse(init.body) as { jql?: string }) : {};
+        const jql = parsed.jql || '';
+        if (jql.includes('key in')) {
+          return jsonResponse({
+            issues: [
+              {
+                key: 'MOBL-2',
+                fields: {
+                  summary: 'Unassigned Mobile Dependency',
+                  status: { name: 'To Do' },
+                  fixVersions: [],
+                  assignee: null,
+                  updated: '2026-12-05T00:00:00Z',
+                  issuelinks: [],
+                },
+              },
+            ],
+          });
+        }
+        if (jql.includes('issuetype = Epic')) {
+          return jsonResponse({
+            issues: [
+              {
+                key: 'PLAT-1',
+                fields: {
+                  summary: 'Platform Core',
+                  status: { name: 'In Progress' },
+                  fixVersions: [],
+                  assignee: { accountId: 'u1', displayName: 'Alice' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuelinks: [
+                    {
+                      type: { name: 'Depends', outward: 'depends on' },
+                      outwardIssue: { key: 'MOBL-2' },
+                    },
+                  ],
+                },
+              },
+              {
+                key: 'PLAT-2',
+                fields: {
+                  summary: 'Platform Gateway',
+                  status: { name: 'In Progress' },
+                  fixVersions: [],
+                  assignee: { accountId: 'u1', displayName: 'Alice' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuelinks: [],
+                },
+              },
+            ],
+          });
+        }
+        return jsonResponse({ issues: [] });
+      }
+      if (url.includes('/remotelink')) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    confluenceMock.mockResolvedValue(jsonResponse({ results: [] }, 403));
+
+    const syncResult = await syncProject('PLAT');
+    expect(syncResult.availability.jira).toBe(true);
+    expect(syncResult.availability.confluence).toBe(false);
+    expect(syncResult.epics).toHaveLength(3);
+
+    const recomputeResult = await recomputeProject('PLAT', { forceFetch: true });
+    expect(recomputeResult.ok).toBe(true);
+    expect(recomputeResult.verifiedReadBack).toBe(true);
+    expect(recomputeResult.riskCount).toBeGreaterThanOrEqual(2);
+
+    const saved = await getRiskSnapshot('PLAT');
+    expect(saved?.risks.some((r) => r.category === 'orphaned_dependency')).toBe(true);
+
+    // If Jira subsequently fails, the existing good snapshot must NOT be overwritten
+    jiraMock.mockImplementation(async (url: string) => {
+      if (url.includes('/serverInfo')) return jsonResponse({ baseUrl: 'https://one-atlas-glbw.atlassian.net' });
+      return jsonResponse({ errorMessages: ['Rate limited'] }, 403);
+    });
+
+    const failedRecompute = await recomputeProject('PLAT', { forceFetch: true });
+    expect(failedRecompute.ok).toBe(false);
+    expect(failedRecompute.skippedOverwrite).toBe(true);
+    expect((await getRiskSnapshot('PLAT'))?.computedAt).toBe(saved?.computedAt);
+
+    // Ensure explicit setRiskSnapshot works cleanly
+    await setRiskSnapshot(saved!);
+  });
+});

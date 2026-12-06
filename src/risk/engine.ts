@@ -1,24 +1,33 @@
-import {
+import type {
+  BitbucketDeployment,
+  ConfluencePage,
+  GraphDependencyEdge,
+  JiraEpic,
   Risk,
+  RiskCategory,
+  RiskSeverity,
   RiskSnapshot,
   RiskSummary,
-  RiskSeverity,
-  RiskCategory,
-  JiraEpic,
-  ConfluencePage,
-  BitbucketDeployment,
-  GraphDependencyEdge,
+  RuleConfig,
 } from '../types';
 import {
-  detectOrphanedDependency,
-  detectStaleSpec,
+  type CommitOwnershipSignal,
+  type IntegrationTestSignals,
+  detectBlockedCriticalPath,
   detectDeploymentDrift,
   detectMissingRunbook,
-  detectSinglePointOfFailure,
-  detectBlockedCriticalPath,
+  detectOrphanedDependency,
   detectScopeCreep,
+  detectSinglePointOfFailure,
+  detectStaleSpec,
   detectUntestedIntegration,
 } from './rules';
+
+export interface SourceAvailability {
+  confluence?: boolean;
+  bitbucket?: boolean;
+  graph?: boolean;
+}
 
 export interface RiskContext {
   projectKey: string;
@@ -26,60 +35,185 @@ export interface RiskContext {
   pages: ConfluencePage[];
   deployments: BitbucketDeployment[];
   graphEdges: GraphDependencyEdge[];
-  dismissedRiskIds: Set<string>;
-  ruleConfigs: Map<string, { enabled: boolean }>;
+  dismissedRiskIds?: Set<string>;
+  ruleConfigs: Map<string, Partial<RuleConfig> & { enabled: boolean }>;
+  siteUrl?: string;
+  now?: Date;
+  previousSnapshot?: RiskSnapshot | null;
+  sourceAvailability?: SourceAvailability;
+  projectRepoMap?: Record<string, string>;
+  projectSpaceMap?: Record<string, string[]>;
+  commitOwnership?: Record<string, CommitOwnershipSignal>;
+  integrationTestSignals?: IntegrationTestSignals;
 }
 
+const SEVERITY_ORDER: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'info'];
+const SEVERITY_WEIGHT: Record<RiskSeverity, number> = {
+  critical: 5,
+  high: 3,
+  medium: 2,
+  low: 1,
+  info: 0,
+};
+
 export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSnapshot> {
-  const allRisks: Risk[] = [];
+  const now = context.now ?? new Date();
+  const computedAt = now.toISOString();
+  const dismissedIds = context.dismissedRiskIds ?? new Set<string>();
+  const previousCreatedAtById = new Map(
+    (context.previousSnapshot?.risks || []).map((risk) => [risk.id, risk.createdAt]),
+  );
 
-  const ruleContexts = {
-    R01: { epics: context.epics, graphEdges: context.graphEdges, projectKey: context.projectKey },
-    R02: { epics: context.epics, pages: context.pages, graphEdges: context.graphEdges, projectKey: context.projectKey },
-    R03: { epics: context.epics, deployments: context.deployments, projectKey: context.projectKey },
-    R04: { epics: context.epics, deployments: context.deployments, pages: context.pages, projectKey: context.projectKey },
-    R05: { epics: context.epics, projectKey: context.projectKey },
-    R06: { epics: context.epics, graphEdges: context.graphEdges, projectKey: context.projectKey },
-    R07: { epics: context.epics, projectKey: context.projectKey },
-    R08: { epics: context.epics, graphEdges: context.graphEdges, projectKey: context.projectKey },
-  };
+  const confluenceAvailable = context.sourceAvailability?.confluence ?? true;
+  const integrationTestSignals =
+    context.integrationTestSignals ??
+    (context.sourceAvailability?.graph === false ? { available: false } : undefined);
 
-  const ruleFns = [
-    { id: 'R01', fn: detectOrphanedDependency, ctx: ruleContexts.R01 },
-    { id: 'R02', fn: detectStaleSpec, ctx: ruleContexts.R02 },
-    { id: 'R03', fn: detectDeploymentDrift, ctx: ruleContexts.R03 },
-    { id: 'R04', fn: detectMissingRunbook, ctx: ruleContexts.R04 },
-    { id: 'R05', fn: detectSinglePointOfFailure, ctx: ruleContexts.R05 },
-    { id: 'R06', fn: detectBlockedCriticalPath, ctx: ruleContexts.R06 },
-    { id: 'R07', fn: detectScopeCreep, ctx: ruleContexts.R07 },
-    { id: 'R08', fn: detectUntestedIntegration, ctx: ruleContexts.R08 },
+  const ruleRunners: Array<{ id: string; run: () => Risk[] }> = [
+    {
+      id: 'R01',
+      run: () =>
+        detectOrphanedDependency({
+          epics: context.epics,
+          graphEdges: context.graphEdges,
+          projectKey: context.projectKey,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
+    {
+      id: 'R02',
+      run: () =>
+        detectStaleSpec({
+          epics: context.epics,
+          pages: context.pages,
+          graphEdges: context.graphEdges,
+          projectKey: context.projectKey,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
+    {
+      id: 'R03',
+      run: () =>
+        detectDeploymentDrift({
+          epics: context.epics,
+          deployments: context.deployments,
+          projectKey: context.projectKey,
+          projectRepoMap: context.projectRepoMap,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
+    {
+      id: 'R04',
+      run: () =>
+        detectMissingRunbook({
+          epics: context.epics,
+          deployments: context.deployments,
+          pages: context.pages,
+          projectKey: context.projectKey,
+          projectRepoMap: context.projectRepoMap,
+          projectSpaceMap: context.projectSpaceMap,
+          confluenceAvailable,
+          now,
+        }),
+    },
+    {
+      id: 'R05',
+      run: () =>
+        detectSinglePointOfFailure({
+          epics: context.epics,
+          projectKey: context.projectKey,
+          commitOwnership: context.commitOwnership,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
+    {
+      id: 'R06',
+      run: () =>
+        detectBlockedCriticalPath({
+          epics: context.epics,
+          graphEdges: context.graphEdges,
+          projectKey: context.projectKey,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
+    {
+      id: 'R07',
+      run: () =>
+        detectScopeCreep({
+          epics: context.epics,
+          projectKey: context.projectKey,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
+    {
+      id: 'R08',
+      run: () =>
+        detectUntestedIntegration({
+          epics: context.epics,
+          graphEdges: context.graphEdges,
+          pages: context.pages,
+          projectKey: context.projectKey,
+          integrationTestSignals,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
   ];
 
-  for (const { id, fn, ctx } of ruleFns) {
+  const allRisks: Risk[] = [];
+
+  for (const { id, run } of ruleRunners) {
     const ruleConfig = context.ruleConfigs.get(id);
     if (ruleConfig && !ruleConfig.enabled) continue;
 
     try {
-      const risks = fn(ctx as never);
-      const filtered = risks.filter((r) => !context.dismissedRiskIds.has(r.id));
-      allRisks.push(...filtered);
+      const detected = run();
+      for (const risk of detected) {
+        if (dismissedIds.has(risk.id)) continue;
+        if (
+          typeof ruleConfig?.confidenceThreshold === 'number' &&
+          risk.confidence < ruleConfig.confidenceThreshold
+        ) {
+          continue;
+        }
+
+        const preservedCreatedAt = previousCreatedAtById.get(risk.id) ?? risk.createdAt;
+        allRisks.push({
+          ...risk,
+          severity: ruleConfig?.severityOverride ?? risk.severity,
+          createdAt: preservedCreatedAt,
+          updatedAt: computedAt,
+        });
+      }
     } catch (error) {
       console.error(`Risk rule ${id} failed:`, error);
     }
   }
 
-  const summary = computeSummary(allRisks);
-  const now = new Date().toISOString();
+  allRisks.sort((a, b) => {
+    const severityDiff = SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity);
+    if (severityDiff !== 0) return severityDiff;
+    if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+    return a.id.localeCompare(b.id);
+  });
+
+  const summary = computeSummary(allRisks, context.previousSnapshot ?? undefined);
 
   return {
     projectKey: context.projectKey,
-    computedAt: now,
+    computedAt,
     risks: allRisks,
     summary,
   };
 }
 
-function computeSummary(risks: Risk[]): RiskSummary {
+function computeSummary(risks: Risk[], previousSnapshot?: RiskSnapshot): RiskSummary {
   const bySeverity: Record<RiskSeverity, number> = {
     critical: 0,
     high: 0,
@@ -104,10 +238,26 @@ function computeSummary(risks: Risk[]): RiskSummary {
     byCategory[risk.category]++;
   }
 
+  let trend: RiskSummary['trend'] = 'stable';
+  if (previousSnapshot) {
+    const currentScore = scoreRisks(risks);
+    const previousScore = scoreRisks(previousSnapshot.risks);
+    if (currentScore > previousScore) {
+      trend = 'worsening';
+    } else if (currentScore < previousScore) {
+      trend = 'improving';
+    }
+  }
+
   return {
     total: risks.length,
     bySeverity,
     byCategory,
-    trend: 'stable',
+    trend,
+    ...(previousSnapshot?.computedAt ? { previousComputedAt: previousSnapshot.computedAt } : {}),
   };
+}
+
+function scoreRisks(risks: Risk[]): number {
+  return risks.reduce((sum, risk) => sum + SEVERITY_WEIGHT[risk.severity], 0);
 }

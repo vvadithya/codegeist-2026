@@ -1,43 +1,69 @@
-import { Risk, RiskEvidence, JiraEpic, BitbucketDeployment, ConfluencePage } from '../../types';
+import type { BitbucketDeployment, ConfluencePage, JiraEpic, Risk, RiskEvidence } from '../../types';
+import { extractProjectKey, getIsoNow, resolveRepoForProject } from './shared';
 
 export interface R04Context {
   epics: JiraEpic[];
   deployments: BitbucketDeployment[];
   pages: ConfluencePage[];
   projectKey: string;
+  projectRepoMap?: Record<string, string>;
+  projectSpaceMap?: Record<string, string[]>;
+  confluenceAvailable?: boolean;
+  now?: Date;
 }
 
 export function detectMissingRunbook(context: R04Context): Risk[] {
-  const risks: Risk[] = [];
-  const { epics, deployments, pages, projectKey } = context;
+  const {
+    epics,
+    deployments,
+    pages,
+    projectKey,
+    projectRepoMap,
+    projectSpaceMap,
+    confluenceAvailable = true,
+    now,
+  } = context;
 
-  const runbookPages = pages.filter((p) => p.labels.includes('runbook'));
-  const runbookRepos = new Set(runbookPages.map((p) => inferRepoFromPage(p)));
+  // Distinguish absent runbooks from unavailable Confluence data.
+  if (!confluenceAvailable) {
+    return [];
+  }
+
+  const timestamp = getIsoNow(now);
+  const risks: Risk[] = [];
+
+  const runbookPages = pages.filter((p) => p.labels.some((l) => l.toLowerCase() === 'runbook'));
 
   const prodDeployments = deployments.filter(
-    (d) => d.environment.toUpperCase() === 'PROD' && d.status === 'SUCCESSFUL'
+    (d) => /^prod(uction)?$/i.test(d.environment.trim()) && d.status === 'SUCCESSFUL',
   );
 
-  const deployedRepos = new Set(prodDeployments.map((d) => d.repository));
+  const deployedRepos = Array.from(new Set(prodDeployments.map((d) => d.repository)));
 
   for (const repo of deployedRepos) {
-    if (runbookRepos.has(repo)) continue;
-
-    const relevantEpics = epics.filter((e) => inferRepoFromEpic(e) === repo);
+    const relevantEpics = epics.filter(
+      (e) => resolveRepoForProject(extractProjectKey(e.key), projectRepoMap) === repo,
+    );
     if (relevantEpics.length === 0) continue;
+
+    if (hasRunbookForRepo(repo, runbookPages, projectRepoMap, projectSpaceMap)) {
+      continue;
+    }
 
     const latestDeployment = prodDeployments
       .filter((d) => d.repository === repo)
-      .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())[0];
+      .sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))[0];
 
     const evidence: RiskEvidence[] = [
       {
         type: 'bitbucket_deployment',
         id: latestDeployment.id,
         title: `${repo} PROD ${latestDeployment.version}`,
-        url: `https://bitbucket.org/workspace/${repo}/deployments/${latestDeployment.id}`,
+        url:
+          latestDeployment.url ||
+          `https://bitbucket.org/${repo}/deployments/${latestDeployment.id}`,
         timestamp: latestDeployment.completedAt,
-        excerpt: `Repository: ${repo}, Environment: PROD`,
+        excerpt: `Repository: ${repo}, Environment: ${latestDeployment.environment}`,
       },
     ];
 
@@ -45,7 +71,7 @@ export function detectMissingRunbook(context: R04Context): Risk[] {
       id: `risk-missing-runbook-${repo.replace(/\//g, '-')}`,
       projectKey,
       title: `Missing runbook: ${repo} has no runbook`,
-      description: `Repository ${repo} has production deployments but no Confluence page with label 'runbook' found in INFRA or ARCH spaces.`,
+      description: `Repository ${repo} has production deployments but no Confluence page labeled 'runbook' was found in mapped spaces.`,
       category: 'missing_runbook',
       severity: 'medium',
       confidence: 70,
@@ -54,27 +80,52 @@ export function detectMissingRunbook(context: R04Context): Risk[] {
       affectedProjects: [projectKey],
       owner: relevantEpics[0]?.assignee?.accountId,
       status: 'open',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: timestamp,
+      updatedAt: timestamp,
     });
   }
 
   return risks;
 }
 
-function inferRepoFromEpic(epic: JiraEpic): string | null {
-  const projectKey = epic.key.split('-')[0].toLowerCase();
-  const repoMap: Record<string, string> = {
-    plat: 'platform/api-gateway',
-    mob: 'mobile/ios-app',
-    infra: 'infra/k8s-clusters',
-  };
-  return repoMap[projectKey] || null;
+function hasRunbookForRepo(
+  repo: string,
+  runbookPages: ConfluencePage[],
+  projectRepoMap?: Record<string, string>,
+  projectSpaceMap?: Record<string, string[]>,
+): boolean {
+  const repoSlug = repo.split('/').pop()?.toLowerCase() || repo.toLowerCase();
+
+  for (const page of runbookPages) {
+    if (inferRepoFromPage(page, projectRepoMap, projectSpaceMap) === repo) {
+      return true;
+    }
+    const haystack = `${page.title} ${page.excerpt} ${page.labels.join(' ')}`.toLowerCase();
+    if (haystack.includes(repo.toLowerCase()) || haystack.includes(repoSlug)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
-function inferRepoFromPage(page: ConfluencePage): string | null {
-  if (page.spaceKey === 'INFRA') return 'infra/k8s-clusters';
-  if (page.spaceKey === 'ARCH') return 'platform/api-gateway';
-  if (page.spaceKey === 'MOB') return 'mobile/ios-app';
+function inferRepoFromPage(
+  page: ConfluencePage,
+  projectRepoMap?: Record<string, string>,
+  projectSpaceMap?: Record<string, string[]>,
+): string | null {
+  const space = page.spaceKey.trim().toUpperCase();
+  if (projectSpaceMap) {
+    for (const [proj, spaces] of Object.entries(projectSpaceMap)) {
+      if (spaces.some((s) => s.trim().toUpperCase() === space)) {
+        const mapped = resolveRepoForProject(proj, projectRepoMap);
+        if (mapped) return mapped;
+      }
+    }
+  }
+
+  if (space === 'INFRA') return 'infra/k8s-clusters';
+  if (space === 'ARCH' || space === 'PLAT') return 'platform/api-gateway';
+  if (space === 'MOB' || space === 'MOBL') return 'mobile/ios-app';
   return null;
 }

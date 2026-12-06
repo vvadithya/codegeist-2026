@@ -63,6 +63,16 @@ Each entry: `## YYYY-MM-DD — Track X — [Status|Blocker|Decision|Handoff|Cont
 - Context includes `projectKey` from Jira project sidebar
 - Track A will implement live storage read by CP2
 
+## 2026-12-07 — Track A — Handoff
+**CP2 Live Staging Snapshots Ready**
+
+> CP2 handoff. Forge environment `staging`. Jira site `one-atlas-glbw.atlassian.net`. App installation `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` (Jira `e5dcdeb1-be3a-415a-8f1d-d6beb9028791`, Confluence `70b2ff86-af2f-46a5-8f1d-e0526f1aa625`). Project key `MOBL` (also `PLAT`, `MPLAT`, `SECOPS`). Snapshot computed at `2026-12-06T20:38:15.991Z` with `6` risks (`PLAT`: `2026-12-06T20:38:13.432Z` with `1` risk). Example risk `risk-spof-60ad2eb506bf0c006a432a17` (`single_point_of_failure`), source `https://one-atlas-glbw.atlassian.net/browse/MOBL-2` (and `risk-untested-LEO-10-MOBL-5` `untested_integration`, source `https://one-atlas-glbw.atlassian.net/browse/LEO-10`). Run or log reference `staging` invocation `3afc0dd4-8a4f-4b4f-8f52-9a8cb1b8b598`. Known source gaps: Bitbucket repo not yet connected (R03/R04 live checks skipped cleanly), R05 uses active-epic assignee ownership proxy, and Confluence returned 11 pages with no `adr`/`spec`-labeled remote links on current epics. The snapshot can be read by project key in the shared Jira installation.
+
+**Details Verified**
+- `tsconfig.json` expanded to `src/**/*` (`0` TS errors, `0` ESLint errors, `35/35` Vitest tests passing, `97.18%` coverage on `src/risk/rules`).
+- `manifest.yml` updated with `risk-snapshots` entity (`by-project` index `ACTIVE`), `avi:jira:updated:issue`, `avi:confluence:updated:page`, `scheduledTrigger` (`interval: day`), `webtrigger` (`sync-risk-radar`), and Jira/Confluence read scopes.
+- `forge lint --environment staging` passes with `0` errors.
+
 ---
 
 ## Template for Future Entries

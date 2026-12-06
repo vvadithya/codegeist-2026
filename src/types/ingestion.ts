@@ -5,6 +5,10 @@ export interface JiraEpic {
   fixVersions: string[];
   assignee?: { accountId: string; displayName: string };
   updated: string;
+  created?: string;
+  labels?: string[];
+  issueType?: string;
+  url?: string;
   customFields: Record<string, unknown>;
 }
 
@@ -27,6 +31,7 @@ export interface BitbucketDeployment {
   completedAt: string;
   repository: string;
   commitHash: string;
+  url?: string;
 }
 
 export interface GraphDependencyEdge {

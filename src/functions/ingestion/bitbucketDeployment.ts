@@ -1,45 +1,48 @@
-import { BitbucketDeploymentPayload } from '../../types/ingestion';
-import { storage } from '@forge/api';
-
-const DEPLOYMENT_CACHE_KEY = 'cache:bitbucket-deployments';
-const CACHE_TTL = 3600;
-
-function makeCacheKey(workspace: string): string {
-  return `${DEPLOYMENT_CACHE_KEY}:${workspace}`;
-}
+import { getConfiguredProjects, getProjectMappings } from '../../storage/riskConfig';
+import type { BitbucketDeploymentPayload } from '../../types/ingestion';
+import {
+  invalidateProjectCaches,
+  isEventProcessed,
+  markEventProcessed,
+  normalizeProjectKey,
+} from './shared';
 
 export async function handler(payload: BitbucketDeploymentPayload): Promise<void> {
   try {
     const deployment = payload.deployment;
-    const workspace = deployment.repository.full_name.split('/')[0];
+    if (!deployment?.id || !deployment.repository?.full_name) {
+      return;
+    }
 
-    const dedupeKey = `webhook:bitbucket:${payload.date}:${deployment.id}`;
-    const seen = await storage.get(dedupeKey);
-    if (seen) return;
+    const dedupeKey = `webhook:bitbucket:${deployment.id}:${deployment.state?.name || payload.date}`;
+    if (await isEventProcessed(dedupeKey)) {
+      return;
+    }
 
-    await storage.set(dedupeKey, '1', { expiration: 86400 });
+    const affectedProjects = await resolveProjectsForRepository(deployment.repository.full_name);
+    await Promise.all(
+      affectedProjects.map((projectKey) =>
+        invalidateProjectCaches(projectKey, ['bitbucket-deployments']),
+      ),
+    );
+    await markEventProcessed(dedupeKey);
 
-    await invalidateDeploymentCache(workspace);
-
-    console.log(`Processed Bitbucket webhook for deployment ${deployment.id} (repo: ${deployment.repository.full_name})`);
+    console.log(
+      `Processed Bitbucket deployment ${deployment.id} (${deployment.repository.full_name}) -> projects [${affectedProjects.join(', ')}]`,
+    );
   } catch (error) {
-    console.error('Bitbucket webhook handler failed:', error);
+    console.error('Bitbucket deployment handler failed:', error);
+    throw error;
   }
 }
 
-async function invalidateDeploymentCache(workspace: string): Promise<void> {
-  await storage.delete(makeCacheKey(workspace));
-}
+async function resolveProjectsForRepository(repository: string): Promise<string[]> {
+  const normalizedRepo = repository.trim().toLowerCase();
+  const mappings = await getProjectMappings();
+  const matched = mappings
+    .filter((m) => m.repository?.trim().toLowerCase() === normalizedRepo)
+    .map((m) => normalizeProjectKey(m.projectKey));
 
-export async function getCachedDeployments(workspace: string): Promise<any[] | null> {
-  try {
-    const cached = await storage.get<any[]>(makeCacheKey(workspace));
-    return cached || null;
-  } catch {
-    return null;
-  }
-}
-
-export async function setCachedDeployments(workspace: string, deployments: any[]): Promise<void> {
-  await storage.set(makeCacheKey(workspace), deployments, { expiration: CACHE_TTL });
+  if (matched.length > 0) return matched;
+  return getConfiguredProjects();
 }

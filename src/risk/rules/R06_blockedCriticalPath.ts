@@ -1,110 +1,169 @@
-import { Risk, RiskEvidence, JiraEpic, GraphDependencyEdge } from '../../types';
+import type { GraphDependencyEdge, JiraEpic, Risk, RiskEvidence } from '../../types';
+import { getIsoNow, isEpicClosed, resolveIssueUrl } from './shared';
 
 export interface R06Context {
   epics: JiraEpic[];
   graphEdges: GraphDependencyEdge[];
   projectKey: string;
   maxChainLength?: number;
+  siteUrl?: string;
+  now?: Date;
 }
 
 const MAX_CHAIN_DEFAULT = 3;
 
+interface NormalizedBlockingEdge {
+  waiterId: string;
+  blockerId: string;
+  originalEdge: GraphDependencyEdge;
+}
+
 export function detectBlockedCriticalPath(context: R06Context): Risk[] {
   const risks: Risk[] = [];
-  const { epics, graphEdges, projectKey, maxChainLength = MAX_CHAIN_DEFAULT } = context;
+  const { epics, graphEdges, projectKey, maxChainLength = MAX_CHAIN_DEFAULT, siteUrl, now } = context;
+  const timestamp = getIsoNow(now);
 
-  const blocksEdges = graphEdges.filter(
-    (e) => e.relationship === 'blocks' && e.source.type === 'issue' && e.target.type === 'issue'
-  );
+  const epicMap = new Map(epics.map((epic) => [epic.key, epic]));
 
-  const dependsOnEdges = graphEdges.filter(
-    (e) => e.relationship === 'depends_on' && e.source.type === 'issue' && e.target.type === 'issue'
-  );
+  // Normalize blocking direction into unique (waiter -> blocker) edges:
+  // - "A depends_on B": A waits on B
+  // - "A blocks B": B waits on A
+  const outgoingByWaiter = new Map<string, NormalizedBlockingEdge[]>();
+  const seenPairs = new Set<string>();
 
-  const allBlockingEdges = [...blocksEdges, ...dependsOnEdges];
+  for (const edge of graphEdges) {
+    if (edge.source.type !== 'issue' || edge.target.type !== 'issue') continue;
+    let waiterId: string | undefined;
+    let blockerId: string | undefined;
 
-  for (const edge of allBlockingEdges) {
-    const sourceEpic = epics.find((e) => e.key === edge.source.id);
-    const targetEpic = epics.find((e) => e.key === edge.target.id);
-
-    if (!sourceEpic || !targetEpic) continue;
-
-    const sourceUnresolved = sourceEpic.status !== 'Done' && sourceEpic.status !== 'Closed';
-    const targetUnresolved = targetEpic.status !== 'Done' && targetEpic.status !== 'Closed';
-
-    if (!sourceUnresolved || !targetUnresolved) continue;
-
-    const chainLength = findChainLength(edge.target.id, allBlockingEdges, epics, new Set());
-    if (chainLength > maxChainLength) {
-      const evidence: RiskEvidence[] = [
-        {
-          type: 'graph_edge',
-          id: `${edge.source.id}-${edge.target.id}`,
-          title: `${edge.source.id} ${edge.relationship} ${edge.target.id}`,
-          url: 'https://api.atlassian.com/ex/graphql',
-          timestamp: edge.createdAt,
-          excerpt: `Graph dependency: ${edge.source.id} → ${edge.target.id} (${edge.relationship})`,
-        },
-        {
-          type: 'jira_issue',
-          id: sourceEpic.key,
-          title: sourceEpic.summary,
-          url: `https://company.atlassian.net/browse/${sourceEpic.key}`,
-          timestamp: sourceEpic.updated,
-          excerpt: `status: ${sourceEpic.status}`,
-        },
-        {
-          type: 'jira_issue',
-          id: targetEpic.key,
-          title: targetEpic.summary,
-          url: `https://company.atlassian.net/browse/${targetEpic.key}`,
-          timestamp: targetEpic.updated,
-          excerpt: `status: ${targetEpic.status}`,
-        },
-      ];
-
-      risks.push({
-        id: `risk-blocked-path-${edge.source.id}-${edge.target.id}`,
-        projectKey,
-        title: `Blocked critical path: ${sourceEpic.key} blocked by chain of ${chainLength} dependencies`,
-        description: `Epic ${sourceEpic.key} (${sourceEpic.summary}) is blocked by ${targetEpic.key} (${targetEpic.summary}), which has a dependency chain of length ${chainLength}. Critical path at risk.`,
-        category: 'blocked_critical_path',
-        severity: 'critical',
-        confidence: 95,
-        evidence,
-        affectedEpics: [sourceEpic.key, targetEpic.key],
-        affectedProjects: [projectKey, edge.target.projectKey],
-        owner: targetEpic.assignee?.accountId || sourceEpic.assignee?.accountId,
-        status: 'open',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
+    if (edge.relationship === 'depends_on') {
+      waiterId = edge.source.id;
+      blockerId = edge.target.id;
+    } else if (edge.relationship === 'blocks') {
+      waiterId = edge.target.id;
+      blockerId = edge.source.id;
     }
+
+    if (!waiterId || !blockerId || waiterId === blockerId) continue;
+    const pairKey = `${waiterId}->${blockerId}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+
+    const list = outgoingByWaiter.get(waiterId) || [];
+    list.push({ waiterId, blockerId, originalEdge: edge });
+    outgoingByWaiter.set(waiterId, list);
+  }
+
+  const memo = new Map<string, string[]>();
+
+  for (const [waiterId, edges] of outgoingByWaiter) {
+    const waiterEpic = epicMap.get(waiterId);
+    if (!waiterEpic || isEpicClosed(waiterEpic.status)) continue;
+
+    let bestChain: string[] = [];
+    let bestEdge: NormalizedBlockingEdge | null = null;
+
+    const visiting = new Set<string>([waiterId]);
+    for (const edge of edges) {
+      const blockerEpic = epicMap.get(edge.blockerId);
+      if (!blockerEpic || isEpicClosed(blockerEpic.status)) continue;
+
+      const chain = findLongestUnresolvedChain(edge.blockerId, outgoingByWaiter, epicMap, visiting, memo);
+      if (chain.length > bestChain.length) {
+        bestChain = chain;
+        bestEdge = edge;
+      }
+    }
+
+    if (!bestEdge || bestChain.length <= maxChainLength) continue;
+
+    const terminalBlockerKey = bestChain[bestChain.length - 1];
+    const terminalBlocker = epicMap.get(terminalBlockerKey);
+    const immediateBlocker = epicMap.get(bestEdge.blockerId);
+    if (!terminalBlocker || !immediateBlocker || isEpicClosed(terminalBlocker.status)) continue;
+
+    const affectedKeys = Array.from(new Set([waiterId, ...bestChain]));
+    const affectedProjects = Array.from(
+      new Set([projectKey, ...affectedKeys.map((key) => key.split('-')[0].toUpperCase())]),
+    );
+
+    const evidence: RiskEvidence[] = [
+      {
+        type: 'graph_edge',
+        id: `${bestEdge.originalEdge.source.id}-${bestEdge.originalEdge.target.id}`,
+        title: `${bestEdge.originalEdge.source.id} ${bestEdge.originalEdge.relationship} ${bestEdge.originalEdge.target.id}`,
+        url: 'https://api.atlassian.com/ex/graphql',
+        timestamp: bestEdge.originalEdge.createdAt,
+        excerpt: `Unresolved dependency chain (${bestChain.length} blockers): ${waiterId} → ${bestChain.join(' → ')}`,
+      },
+      {
+        type: 'jira_issue',
+        id: waiterEpic.key,
+        title: waiterEpic.summary,
+        url: resolveIssueUrl(waiterEpic, siteUrl),
+        timestamp: waiterEpic.updated,
+        excerpt: `status: ${waiterEpic.status}`,
+      },
+      {
+        type: 'jira_issue',
+        id: terminalBlocker.key,
+        title: terminalBlocker.summary,
+        url: resolveIssueUrl(terminalBlocker, siteUrl),
+        timestamp: terminalBlocker.updated,
+        excerpt: `terminal blocker status: ${terminalBlocker.status}`,
+      },
+    ];
+
+    risks.push({
+      id: `risk-blocked-path-${waiterEpic.key}-${terminalBlocker.key}`,
+      projectKey,
+      title: `Blocked critical path: ${waiterEpic.key} blocked by chain of ${bestChain.length} dependencies`,
+      description: `Epic ${waiterEpic.key} (${waiterEpic.summary}) is blocked by an unresolved dependency chain of length ${bestChain.length} ending at ${terminalBlocker.key} (${terminalBlocker.summary}).`,
+      category: 'blocked_critical_path',
+      severity: 'critical',
+      confidence: 95,
+      evidence,
+      affectedEpics: affectedKeys,
+      affectedProjects,
+      owner: terminalBlocker.assignee?.accountId || immediateBlocker.assignee?.accountId || waiterEpic.assignee?.accountId,
+      status: 'open',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
   }
 
   return risks;
 }
 
-function findChainLength(
-  epicKey: string,
-  edges: Array<{ source: { id: string }; target: { id: string } }>,
-  epics: JiraEpic[],
-  visited: Set<string>
-): number {
-  if (visited.has(epicKey)) return 0;
-  visited.add(epicKey);
-
-  const outgoing = edges.filter((e) => e.source.id === epicKey);
-  if (outgoing.length === 0) return 1;
-
-  let maxLen = 0;
-  for (const edge of outgoing) {
-    const targetEpic = epics.find((e) => e.key === edge.target.id);
-    if (targetEpic && targetEpic.status !== 'Done' && targetEpic.status !== 'Closed') {
-      const len = 1 + findChainLength(edge.target.id, edges, epics, new Set(visited));
-      maxLen = Math.max(maxLen, len);
-    }
+function findLongestUnresolvedChain(
+  currentKey: string,
+  outgoingByWaiter: Map<string, NormalizedBlockingEdge[]>,
+  epicMap: Map<string, JiraEpic>,
+  visiting: Set<string>,
+  memo: Map<string, string[]>,
+): string[] {
+  if (visiting.has(currentKey)) return [];
+  const cached = memo.get(currentKey);
+  if (cached) {
+    return cached.filter((key) => !visiting.has(key));
   }
 
-  return maxLen;
+  const currentEpic = epicMap.get(currentKey);
+  if (!currentEpic || isEpicClosed(currentEpic.status)) return [];
+
+  visiting.add(currentKey);
+  const outgoing = outgoingByWaiter.get(currentKey) || [];
+  let bestTail: string[] = [];
+
+  for (const edge of outgoing) {
+    const tail = findLongestUnresolvedChain(edge.blockerId, outgoingByWaiter, epicMap, visiting, memo);
+    if (tail.length > bestTail.length) {
+      bestTail = tail;
+    }
+  }
+  visiting.delete(currentKey);
+
+  const result = [currentKey, ...bestTail];
+  memo.set(currentKey, result);
+  return result;
 }

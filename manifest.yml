@@ -74,6 +74,22 @@ modules:
           type: integer
           required: false
           description: Maximum number of risks to return, from 1 to 200. Defaults to 50.
+  trigger:
+    - key: jira-issue-evt
+      function: jira-issue-updated
+      events:
+        - avi:jira:updated:issue
+    - key: confluence-page-evt
+      function: confluence-page-updated
+      events:
+        - avi:confluence:updated:page
+  scheduledTrigger:
+    - key: nightly-risk-recompute
+      function: nightly-recompute
+      interval: day
+  webtrigger:
+    - key: sync-risk-radar
+      function: manual-sync-trigger
   function:
     - key: dashboard-resolver
       handler: resolvers/dashboardResolver.handler
@@ -81,6 +97,14 @@ modules:
       handler: functions/rovo/agent.handler
     - key: risk-radar-report
       handler: functions/mcp/getRiskReport.handler
+    - key: jira-issue-updated
+      handler: functions/ingestion/jiraIssueUpdated.handler
+    - key: confluence-page-updated
+      handler: functions/ingestion/confluencePageUpdated.handler
+    - key: nightly-recompute
+      handler: functions/triggers/nightlyRiskRecompute.handler
+    - key: manual-sync-trigger
+      handler: functions/triggers/manualSyncTrigger.handler
 
 resources:
   - key: dashboard
@@ -89,6 +113,12 @@ resources:
 permissions:
   scopes:
     - storage:app
+    - read:jira-work
+    - read:jira-user
+    - read:page:confluence
+    - read:space:confluence
+    - read:label:confluence
+    - read:confluence-content.summary
 
 app:
   id: ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86
@@ -109,3 +139,13 @@ app:
               - userAccountId
             range:
               - riskId
+      - name: risk-snapshots
+        attributes:
+          projectKey: { type: string }
+          computedAt: { type: string }
+          risks: { type: any }
+          summary: { type: any }
+        indexes:
+          - name: by-project
+            range:
+              - projectKey

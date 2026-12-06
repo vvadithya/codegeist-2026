@@ -1,45 +1,69 @@
-import { ConfluencePageUpdatedPayload } from '../../types/ingestion';
-import { storage } from '@forge/api';
+import { getConfiguredProjects, getProjectMappings } from '../../storage/riskConfig';
+import type { ConfluencePageUpdatedPayload } from '../../types/ingestion';
+import {
+  invalidateProjectCaches,
+  isEventProcessed,
+  markEventProcessed,
+  normalizeProjectKey,
+} from './shared';
 
-const PAGE_CACHE_KEY = 'cache:confluence-pages';
-const CACHE_TTL = 3600;
-
-function makeCacheKey(spaceKey: string): string {
-  return `${PAGE_CACHE_KEY}:${spaceKey}`;
+export interface ForgeConfluenceEvent {
+  eventType?: string;
+  content?: {
+    id?: string;
+    title?: string;
+    version?: { number?: number };
+    space?: { key?: string };
+  };
+  page?: {
+    id?: string;
+    title?: string;
+    version?: { number?: number };
+    space?: { key?: string };
+  };
+  timestamp?: number | string;
 }
 
-export async function handler(payload: ConfluencePageUpdatedPayload): Promise<void> {
+export async function handler(payload: ConfluencePageUpdatedPayload | ForgeConfluenceEvent): Promise<void> {
   try {
-    const pageId = payload.page.id;
-    const spaceKey = payload.page.space.key;
+    const page = 'page' in payload && payload.page ? payload.page : (payload as ForgeConfluenceEvent).content;
+    const pageId = page?.id;
+    const spaceKey = page?.space?.key;
+    if (!pageId || !spaceKey) {
+      return;
+    }
 
-    const dedupeKey = `webhook:confluence:${payload.timestamp}:${pageId}`;
-    const seen = await storage.get(dedupeKey);
-    if (seen) return;
+    const version = page.version?.number ?? payload.timestamp ?? 'latest';
+    const dedupeKey = `webhook:confluence:${pageId}:${version}`;
+    if (await isEventProcessed(dedupeKey)) {
+      return;
+    }
 
-    await storage.set(dedupeKey, '1', { expiration: 86400 });
+    const affectedProjects = await resolveProjectsForSpace(spaceKey);
+    await Promise.all(
+      affectedProjects.map((projectKey) => invalidateProjectCaches(projectKey, ['confluence-pages'])),
+    );
+    await markEventProcessed(dedupeKey);
 
-    await invalidatePageCache(spaceKey);
-
-    console.log(`Processed Confluence webhook for page ${pageId} (space: ${spaceKey})`);
+    console.log(
+      `Processed Confluence update for page ${pageId} (space: ${spaceKey}) -> projects [${affectedProjects.join(', ')}]`,
+    );
   } catch (error) {
-    console.error('Confluence webhook handler failed:', error);
+    console.error('Confluence update handler failed:', error);
+    throw error;
   }
 }
 
-async function invalidatePageCache(spaceKey: string): Promise<void> {
-  await storage.delete(makeCacheKey(spaceKey));
-}
+async function resolveProjectsForSpace(spaceKey: string): Promise<string[]> {
+  const normalizedSpace = spaceKey.trim().toUpperCase();
+  const mappings = await getProjectMappings();
+  const matched = mappings
+    .filter((m) => m.spaceKeys?.some((s) => s.trim().toUpperCase() === normalizedSpace))
+    .map((m) => normalizeProjectKey(m.projectKey));
 
-export async function getCachedPages(spaceKey: string): Promise<any[] | null> {
-  try {
-    const cached = await storage.get<any[]>(makeCacheKey(spaceKey));
-    return cached || null;
-  } catch {
-    return null;
-  }
-}
+  if (matched.length > 0) return matched;
 
-export async function setCachedPages(spaceKey: string, pages: any[]): Promise<void> {
-  await storage.set(makeCacheKey(spaceKey), pages, { expiration: CACHE_TTL });
+  const configured = await getConfiguredProjects();
+  if (configured.includes(normalizedSpace)) return [normalizedSpace];
+  return configured;
 }

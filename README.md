@@ -10,6 +10,23 @@ Codegeist 2026 submission — Atlassian Forge app that correlates Jira, Confluen
 - **8 Heuristic Risk Rules**: Deployment drift, stale specs, orphaned dependencies, missing runbooks, SPOF, blocked paths, scope creep, untested integrations
 - **Teamwork Graph Integration**: Cross-project dependency edges as primary risk signals
 
+## Local Checks & Staging Deployment
+
+Use Node.js 22+ and the Forge CLI (`forge login`).
+
+```bash
+npm ci
+npm run typecheck
+npm run lint
+npm test
+forge lint --environment staging
+forge deploy -e staging
+forge install -e staging --product jira --site one-atlas-glbw.atlassian.net --non-interactive --confirm-scopes
+forge install -e staging --product confluence --site one-atlas-glbw.atlassian.net --non-interactive --confirm-scopes
+```
+
+Live backend ingestion runs via `avi:jira:updated:issue`, `avi:confluence:updated:page`, a daily `scheduledTrigger` (`nightly-recompute`), and an optional `webtrigger` (`sync-risk-radar`), writing `RiskSnapshot` records to the `risk-snapshots` Forge custom entity (`by-project` index). See [docs/README.md](docs/README.md) for architecture, competition rules, work split, and submission docs, and [notes/sync-log.md](notes/sync-log.md) for the live CP2 staging handoff.
+
 ## Run the mock dashboard in Jira
 
 Use an up-to-date Node.js 22 and the Forge CLI. From the repository root, run `forge login` and set `app.id` in `manifest.yml` to the shared app ID. The app owner needs to add you as a contributor. For a separate personal sandbox app, run `forge register` after login to create its own ID. Replace `your-site.atlassian.net` below with your Jira development site.

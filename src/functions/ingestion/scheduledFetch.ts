@@ -1,149 +1,612 @@
-import { storage, fetch } from '@forge/api';
-import { JiraEpic, ConfluencePage, BitbucketDeployment, GraphDependencyEdge } from '../../types/ingestion';
+import api, { route, storage } from '@forge/api';
+import { getConfiguredProjects, getProjectMappings, type ProjectMapping } from '../../storage/riskConfig';
+import type {
+  BitbucketDeployment,
+  ConfluencePage,
+  GraphDependencyEdge,
+  JiraEpic,
+} from '../../types/ingestion';
+import {
+  fetchWithRetry,
+  formatError,
+  normalizeProjectKey,
+  setCachedSource,
+  type SourceFetchResult,
+} from './shared';
 
-const JIRA_BASE = 'https://api.atlassian.com/ex/jira';
-const CONFLUENCE_BASE = 'https://api.atlassian.com/ex/confluence';
-const BITBUCKET_BASE = 'https://api.atlassian.com/ex/bitbucket';
-const GRAPH_ENDPOINT = 'https://api.atlassian.com/ex/graphql';
+export const DEFAULT_SITE_URL = 'https://one-atlas-glbw.atlassian.net';
+export const SITE_URL_STORAGE_KEY = 'config:site-url';
+
+export interface ProjectSyncAvailability {
+  jira: boolean;
+  confluence: boolean;
+  bitbucket: boolean;
+  graph: boolean;
+}
+
+export interface ProjectSyncResult {
+  projectKey: string;
+  baseUrl: string;
+  epics: JiraEpic[];
+  pages: ConfluencePage[];
+  deployments: BitbucketDeployment[];
+  graphEdges: GraphDependencyEdge[];
+  availability: ProjectSyncAvailability;
+  errors: Record<string, string>;
+}
+
+interface RawJiraIssue {
+  key: string;
+  fields?: {
+    summary?: string;
+    status?: { name?: string };
+    fixVersions?: Array<{ name?: string }>;
+    assignee?: { accountId?: string; displayName?: string } | null;
+    updated?: string;
+    created?: string;
+    labels?: string[];
+    issuetype?: { name?: string };
+    issuelinks?: Array<{
+      type?: { name?: string; inward?: string; outward?: string };
+      inwardIssue?: { key?: string };
+      outwardIssue?: { key?: string };
+    }>;
+  };
+}
+
+interface RawConfluenceSpace {
+  id: string;
+  key: string;
+  name?: string;
+}
+
+interface RawConfluencePage {
+  id: string;
+  title: string;
+  spaceId?: string;
+  version?: { number?: number; createdAt?: string; when?: string };
+  createdAt?: string;
+  _links?: { webui?: string };
+}
 
 export async function handler(): Promise<void> {
   try {
     console.log('Starting scheduled full sync...');
-
     const projects = await getConfiguredProjects();
     for (const projectKey of projects) {
       try {
-        await syncProject(projectKey);
+        const result = await syncProject(projectKey);
+        console.log(
+          `Synced ${result.projectKey}: ${result.epics.length} issues, ${result.pages.length} pages, ${result.deployments.length} deployments, ${result.graphEdges.length} edges`,
+        );
       } catch (error) {
         console.error(`Sync failed for project ${projectKey}:`, error);
       }
     }
-
     console.log('Scheduled full sync completed');
   } catch (error) {
     console.error('Scheduled fetch handler failed:', error);
   }
 }
 
-async function getConfiguredProjects(): Promise<string[]> {
+export async function syncProject(projectKeyInput: string): Promise<ProjectSyncResult> {
+  const projectKey = normalizeProjectKey(projectKeyInput);
+  const mappings = await getProjectMappings();
+  const projectMapping = mappings.find((m) => normalizeProjectKey(m.projectKey) === projectKey);
+
+  const baseUrl = await fetchSiteBaseUrl();
+  await storage.set(SITE_URL_STORAGE_KEY, baseUrl);
+
+  const errors: Record<string, string> = {};
+  const jiraResult = await fetchJiraProjectData(projectKey, baseUrl);
+  if (!jiraResult.available && jiraResult.error) {
+    errors.jira = jiraResult.error;
+  }
+
+  const [confluenceResult, bitbucketResult] = await Promise.all([
+    fetchConfluencePages(projectKey, baseUrl, projectMapping),
+    fetchBitbucketDeployments(projectMapping),
+  ]);
+
+  if (!confluenceResult.available && confluenceResult.error) {
+    errors.confluence = confluenceResult.error;
+  }
+  if (!bitbucketResult.available && bitbucketResult.error) {
+    errors.bitbucket = bitbucketResult.error;
+  }
+
+  const allGraphEdges = [...jiraResult.data.graphEdges];
+  const writes: Array<Promise<void>> = [];
+
+  if (jiraResult.available) {
+    writes.push(setCachedSource('jira-epics', projectKey, jiraResult.data.epics));
+    writes.push(setCachedSource('graph-edges', projectKey, allGraphEdges));
+  }
+  if (confluenceResult.available) {
+    writes.push(setCachedSource('confluence-pages', projectKey, confluenceResult.data));
+  }
+  if (bitbucketResult.available) {
+    writes.push(setCachedSource('bitbucket-deployments', projectKey, bitbucketResult.data));
+  }
+  await Promise.all(writes);
+
+  const result: ProjectSyncResult = {
+    projectKey,
+    baseUrl,
+    epics: jiraResult.data.epics,
+    pages: confluenceResult.data,
+    deployments: bitbucketResult.data,
+    graphEdges: allGraphEdges,
+    availability: {
+      jira: jiraResult.available,
+      confluence: confluenceResult.available,
+      bitbucket: bitbucketResult.available,
+      graph: jiraResult.available,
+    },
+    errors,
+  };
+
+  console.log(
+    `Sync ${result.projectKey}: fetched ${result.epics.length} issues, ${result.pages.length} pages, ${result.deployments.length} deployments, ${result.graphEdges.length} edges, availability=${JSON.stringify(result.availability)}, errors=${JSON.stringify(result.errors)}`,
+  );
+
+  const edgeRelationships: Record<string, number> = {};
+  let crossProjectEdges = 0;
+  for (const edge of result.graphEdges) {
+    edgeRelationships[edge.relationship] = (edgeRelationships[edge.relationship] || 0) + 1;
+    if (edge.source.projectKey.toUpperCase() !== edge.target.projectKey.toUpperCase()) {
+      crossProjectEdges++;
+    }
+  }
+  const epicCount = result.epics.filter((e) => e.issueType?.toLowerCase() === 'epic').length;
+  console.log(
+    `SYNC_DIAGNOSTICS ${JSON.stringify({
+      projectKey: result.projectKey,
+      epicCount,
+      totalIssues: result.epics.length,
+      edgeRelationships,
+      crossProjectEdges,
+      sampleEdges: result.graphEdges.slice(0, 3).map((e) => ({
+        from: e.source.id,
+        to: e.target.id,
+        rel: e.relationship,
+        targetType: e.target.type,
+      })),
+      pageSpaces: Array.from(new Set(result.pages.map((p) => p.spaceKey))),
+      samplePages: result.pages.slice(0, 3).map((p) => ({
+        id: p.id,
+        space: p.spaceKey,
+        title: p.title,
+        labels: p.labels,
+      })),
+    })}`,
+  );
+
+  return result;
+}
+
+export async function fetchSiteBaseUrl(): Promise<string> {
   try {
-    const config = await storage.get<string[]>('config:projects');
-    return config || ['PLAT', 'MOB', 'INFRA'];
+    const response = await fetchWithRetry(
+      () => api.asApp().requestJira(route`/rest/api/3/serverInfo`, { headers: { Accept: 'application/json' } }),
+      'Jira serverInfo',
+      1,
+    );
+    if (!response.ok) return DEFAULT_SITE_URL;
+    const data = (await response.json()) as { baseUrl?: string };
+    return data.baseUrl ? data.baseUrl.replace(/\/+$/, '') : DEFAULT_SITE_URL;
   } catch {
-    return ['PLAT', 'MOB', 'INFRA'];
+    return DEFAULT_SITE_URL;
   }
 }
 
-async function syncProject(projectKey: string): Promise<void> {
-  const [epics, pages, deployments, graphEdges] = await Promise.all([
-    fetchJiraEpics(projectKey),
-    fetchConfluencePages(projectKey),
-    fetchBitbucketDeployments(projectKey),
-    fetchGraphEdges(projectKey),
-  ]);
+export async function fetchJiraProjectData(
+  projectKey: string,
+  baseUrl: string,
+): Promise<SourceFetchResult<{ epics: JiraEpic[]; graphEdges: GraphDependencyEdge[] }>> {
+  try {
+    const epicJql = `project = "${projectKey}" AND issuetype = Epic ORDER BY updated DESC`;
+    const issues = await searchJiraIssues(epicJql, 100);
+    const seenKeys = new Set(issues.map((issue) => issue.key));
 
-  await Promise.all([
-    storage.set(`cache:jira-epics:${projectKey}`, epics, { expiration: 86400 }),
-    storage.set(`cache:confluence-pages:${projectKey}`, pages, { expiration: 86400 }),
-    storage.set(`cache:bitbucket-deployments:${projectKey}`, deployments, { expiration: 86400 }),
-    storage.set(`cache:graph-edges:${projectKey}`, graphEdges, { expiration: 86400 }),
-  ]);
-}
-
-async function fetchJiraEpics(projectKey: string): Promise<JiraEpic[]> {
-  const jql = `project=${projectKey} AND type=Epic ORDER BY updated DESC`;
-  const url = `${JIRA_BASE}/rest/api/3/search?jql=${encodeURIComponent(jql)}&fields=summary,status,fixVersions,assignee,updated,customfield_*`;
-
-  const response = await fetch.asApp(url);
-  const data = await response.json();
-
-  return (data.issues || []).map((issue: any) => ({
-    key: issue.key,
-    summary: issue.fields.summary,
-    status: issue.fields.status.name,
-    fixVersions: issue.fields.fixVersions?.map((v: any) => v.name) || [],
-    assignee: issue.fields.assignee
-      ? { accountId: issue.fields.assignee.accountId, displayName: issue.fields.assignee.displayName }
-      : undefined,
-    updated: issue.fields.updated,
-    customFields: {},
-  }));
-}
-
-async function fetchConfluencePages(projectKey: string): Promise<ConfluencePage[]> {
-  const spaceKeyMap: Record<string, string> = { PLAT: 'PLAT', MOB: 'MOB', INFRA: 'INFRA' };
-  const spaceKey = spaceKeyMap[projectKey] || projectKey;
-
-  const url = `${CONFLUENCE_BASE}/wiki/rest/api/v2/pages?space-key=${spaceKey}&label=adr,spec,runbook&limit=100`;
-  const response = await fetch.asApp(url);
-  const data = await response.json();
-
-  return (data.results || []).map((page: any) => ({
-    id: page.id,
-    title: page.title,
-    spaceKey: page.space?.key || spaceKey,
-    version: page.version?.number || 1,
-    updatedAt: page.version?.when || page.updatedAt,
-    labels: page.labels?.map((l: any) => l.name) || [],
-    excerpt: page.excerpt || '',
-    url: `https://company.atlassian.net/wiki${page._links?.webui || ''}`,
-  }));
-}
-
-async function fetchBitbucketDeployments(projectKey: string): Promise<BitbucketDeployment[]> {
-  const repoMap: Record<string, string> = {
-    PLAT: 'platform/api-gateway',
-    MOB: 'mobile/ios-app',
-    INFRA: 'infra/k8s-clusters',
-  };
-  const repo = repoMap[projectKey];
-  if (!repo) return [];
-
-  const [workspace, repoSlug] = repo.split('/');
-  const url = `${BITBUCKET_BASE}/2.0/repositories/${workspace}/${repoSlug}/deployments?pagelen=50`;
-  const response = await fetch.asApp(url);
-  const data = await response.json();
-
-  return (data.values || []).map((d: any) => ({
-    id: d.uuid,
-    environment: d.environment.name,
-    version: d.version?.name || 'unknown',
-    status: d.state.name,
-    completedAt: d.completed_on || d.created_on,
-    repository: repo,
-    commitHash: d.commit?.hash || '',
-  }));
-}
-
-async function fetchGraphEdges(projectKey: string): Promise<GraphDependencyEdge[]> {
-  const query = `
-    query GetDependencies($projectKeys: [String!]!) {
-      dependencyEdges(filter: { projectKeys: $projectKeys }) {
-        edges {
-          source { type id projectKey }
-          target { type id projectKey }
-          relationship
-          createdAt
+    // If fewer than 10 Epics exist in the target project, merge recent project issues for broader signal coverage.
+    if (issues.length < 10) {
+      const recentJql = `project = "${projectKey}" ORDER BY updated DESC`;
+      const recentIssues = await searchJiraIssues(recentJql, 50);
+      for (const item of recentIssues) {
+        if (!seenKeys.has(item.key)) {
+          issues.push(item);
+          seenKeys.add(item.key);
         }
-        pageInfo { hasNextPage endCursor }
       }
     }
-  `;
 
-  const response = await fetch.asApp(GRAPH_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      query,
-      variables: { projectKeys: [projectKey] },
-    }),
-  });
+    const issueKeys = seenKeys;
+    const linkedKeysToHydrate = new Set<string>();
+    const graphEdges: GraphDependencyEdge[] = [];
+    const seenEdgeIds = new Set<string>();
 
-  const data = await response.json();
-  return data.data?.dependencyEdges?.edges?.map((e: any) => ({
-    source: { type: e.source.type, id: e.source.id, projectKey: e.source.projectKey },
-    target: { type: e.target.type, id: e.target.id, projectKey: e.target.projectKey },
-    relationship: e.relationship,
-    createdAt: e.createdAt,
-  })) || [];
+    for (const issue of issues) {
+      for (const link of issue.fields?.issuelinks || []) {
+        const edge = mapIssueLinkToEdge(issue.key, link, issue.fields?.updated);
+        if (!edge) continue;
+
+        const edgeId = `${edge.source.id}->${edge.target.id}:${edge.relationship}`;
+        if (!seenEdgeIds.has(edgeId)) {
+          seenEdgeIds.add(edgeId);
+          graphEdges.push(edge);
+        }
+
+        if (!issueKeys.has(edge.source.id)) linkedKeysToHydrate.add(edge.source.id);
+        if (!issueKeys.has(edge.target.id)) linkedKeysToHydrate.add(edge.target.id);
+      }
+    }
+
+    if (linkedKeysToHydrate.size > 0) {
+      const keysList = Array.from(linkedKeysToHydrate).slice(0, 50).join(', ');
+      const hydrated = await searchJiraIssues(`key in (${keysList})`, 50);
+      for (const item of hydrated) {
+        if (!issueKeys.has(item.key)) {
+          issues.push(item);
+          issueKeys.add(item.key);
+        }
+      }
+    }
+
+    // Check Jira remote links for Confluence pages linked to project issues (capped to limit API calls).
+    const projectIssues = issues.filter((i) => i.key.startsWith(`${projectKey}-`)).slice(0, 15);
+    await Promise.all(
+      projectIssues.map(async (issue) => {
+        const pageEdges = await fetchRemoteConfluenceEdges(issue.key, issue.fields?.updated);
+        for (const edge of pageEdges) {
+          const edgeId = `${edge.source.id}->${edge.target.id}:${edge.relationship}`;
+          if (!seenEdgeIds.has(edgeId)) {
+            seenEdgeIds.add(edgeId);
+            graphEdges.push(edge);
+          }
+        }
+      }),
+    );
+
+    const epics = issues.map((issue) => normalizeJiraIssue(issue, baseUrl));
+    return { available: true, data: { epics, graphEdges } };
+  } catch (error) {
+    return {
+      available: false,
+      data: { epics: [], graphEdges: [] },
+      error: formatError(error),
+    };
+  }
+}
+
+async function searchJiraIssues(jql: string, maxTotal = 100): Promise<RawJiraIssue[]> {
+  const issues: RawJiraIssue[] = [];
+  let nextPageToken: string | undefined;
+  const fields = [
+    'summary',
+    'status',
+    'fixVersions',
+    'assignee',
+    'updated',
+    'created',
+    'labels',
+    'issuetype',
+    'issuelinks',
+  ];
+
+  do {
+    const body: Record<string, unknown> = {
+      jql,
+      maxResults: Math.min(50, maxTotal - issues.length),
+      fields,
+      ...(nextPageToken ? { nextPageToken } : {}),
+    };
+
+    const response = await fetchWithRetry(
+      () =>
+        api.asApp().requestJira(route`/rest/api/3/search/jql`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      `Jira JQL search (${jql})`,
+    );
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Jira search HTTP ${response.status}: ${text}`);
+    }
+
+    const data = (await response.json()) as {
+      issues?: RawJiraIssue[];
+      nextPageToken?: string;
+    };
+    issues.push(...(data.issues || []));
+    nextPageToken = data.nextPageToken;
+  } while (nextPageToken && issues.length < maxTotal);
+
+  return issues;
+}
+
+async function fetchRemoteConfluenceEdges(
+  issueKey: string,
+  fallbackTimestamp?: string,
+): Promise<GraphDependencyEdge[]> {
+  try {
+    const response = await fetchWithRetry(
+      () =>
+        api.asApp().requestJira(route`/rest/api/3/issue/${issueKey}/remotelink`, {
+          headers: { Accept: 'application/json' },
+        }),
+      `Jira remotelink ${issueKey}`,
+      1,
+    );
+    if (!response.ok) return [];
+
+    const links = (await response.json()) as Array<{ object?: { url?: string } }>;
+    const edges: GraphDependencyEdge[] = [];
+    const sourceProject = issueKey.split('-')[0].toUpperCase();
+
+    for (const link of links) {
+      const url = link.object?.url || '';
+      const pageIdMatch = url.match(/\/pages\/(\d+)/) || url.match(/[?&]pageId=(\d+)/);
+      const spaceMatch = url.match(/\/spaces\/([^/]+)/);
+      if (pageIdMatch) {
+        edges.push({
+          source: { type: 'issue', id: issueKey, projectKey: sourceProject },
+          target: {
+            type: 'page',
+            id: pageIdMatch[1],
+            projectKey: spaceMatch ? spaceMatch[1].toUpperCase() : sourceProject,
+          },
+          relationship: 'relates_to',
+          createdAt: fallbackTimestamp || new Date().toISOString(),
+        });
+      }
+    }
+    return edges;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchConfluencePages(
+  projectKey: string,
+  baseUrl: string,
+  mapping?: ProjectMapping,
+): Promise<SourceFetchResult<ConfluencePage[]>> {
+  try {
+    const spacesResponse = await fetchWithRetry(
+      () =>
+        api.asApp().requestConfluence(route`/wiki/api/v2/spaces?limit=50`, {
+          headers: { Accept: 'application/json' },
+        }),
+      'Confluence spaces',
+    );
+
+    if (!spacesResponse.ok) {
+      const body = await spacesResponse.text();
+      return {
+        available: false,
+        data: [],
+        error: `Confluence spaces HTTP ${spacesResponse.status}: ${body}`,
+      };
+    }
+
+    const spacesData = (await spacesResponse.json()) as { results?: RawConfluenceSpace[] };
+    const spaces = spacesData.results || [];
+    if (spaces.length === 0) {
+      return { available: true, data: [] };
+    }
+
+    const desiredKeys = new Set(
+      (mapping?.spaceKeys?.length ? mapping.spaceKeys : [projectKey, 'ARCH', 'INFRA']).map((k) =>
+        k.toUpperCase(),
+      ),
+    );
+    let targetSpaces = spaces.filter((space) => desiredKeys.has(space.key.toUpperCase()));
+    if (targetSpaces.length === 0) {
+      targetSpaces = spaces.slice(0, 3);
+    }
+
+    const pages: ConfluencePage[] = [];
+    for (const space of targetSpaces) {
+      const pagesResponse = await fetchWithRetry(
+        () =>
+          api.asApp().requestConfluence(route`/wiki/api/v2/spaces/${space.id}/pages?limit=50`, {
+            headers: { Accept: 'application/json' },
+          }),
+        `Confluence pages for ${space.key}`,
+      );
+      if (!pagesResponse.ok) continue;
+
+      const pagesData = (await pagesResponse.json()) as { results?: RawConfluencePage[] };
+      for (const page of pagesData.results || []) {
+        const labels = await fetchConfluencePageLabels(page.id);
+        const webui = page._links?.webui || `/spaces/${space.key}/pages/${page.id}`;
+        pages.push({
+          id: String(page.id),
+          title: page.title,
+          spaceKey: space.key,
+          version: page.version?.number || 1,
+          updatedAt: page.version?.createdAt || page.version?.when || page.createdAt || new Date().toISOString(),
+          labels,
+          excerpt: '',
+          url: `${baseUrl}/wiki${webui.startsWith('/') ? webui : `/${webui}`}`,
+        });
+        if (pages.length >= 50) break;
+      }
+      if (pages.length >= 50) break;
+    }
+
+    return { available: true, data: pages };
+  } catch (error) {
+    return {
+      available: false,
+      data: [],
+      error: formatError(error),
+    };
+  }
+}
+
+async function fetchConfluencePageLabels(pageId: string): Promise<string[]> {
+  try {
+    const response = await fetchWithRetry(
+      () =>
+        api.asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}/labels?limit=25`, {
+          headers: { Accept: 'application/json' },
+        }),
+      `Confluence labels ${pageId}`,
+      1,
+    );
+    if (!response.ok) return [];
+    const data = (await response.json()) as { results?: Array<{ name?: string }> };
+    return (data.results || []).map((item) => item.name).filter((name): name is string => Boolean(name));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchBitbucketDeployments(
+  mapping?: ProjectMapping,
+): Promise<SourceFetchResult<BitbucketDeployment[]>> {
+  const repository = mapping?.repository;
+  const token = process.env.BITBUCKET_ACCESS_TOKEN;
+
+  if (!repository) {
+    return {
+      available: false,
+      data: [],
+      error: 'Bitbucket repository not configured for project',
+    };
+  }
+
+  if (!token) {
+    return {
+      available: false,
+      data: [],
+      error: 'BITBUCKET_ACCESS_TOKEN environment variable not set',
+    };
+  }
+
+  try {
+    const [workspace, repoSlug] = repository.split('/');
+    const url = `https://api.bitbucket.org/2.0/repositories/${workspace}/${repoSlug}/deployments?pagelen=50`;
+    const response = await fetchWithRetry(
+      () =>
+        api.fetch(url, {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+      `Bitbucket deployments ${repository}`,
+    );
+
+    if (!response.ok) {
+      return {
+        available: false,
+        data: [],
+        error: `Bitbucket API HTTP ${response.status}`,
+      };
+    }
+
+    const data = (await response.json()) as {
+      values?: Array<{
+        uuid: string;
+        environment?: { name?: string };
+        release?: { name?: string };
+        version?: { name?: string };
+        state?: { name?: string };
+        completed_on?: string;
+        created_on?: string;
+        commit?: { hash?: string };
+      }>;
+    };
+
+    const deployments: BitbucketDeployment[] = (data.values || []).map((d) => ({
+      id: d.uuid,
+      environment: d.environment?.name || 'UNKNOWN',
+      version: d.release?.name || d.version?.name || 'unknown',
+      status: normalizeDeploymentStatus(d.state?.name),
+      completedAt: d.completed_on || d.created_on || new Date().toISOString(),
+      repository,
+      commitHash: d.commit?.hash || '',
+      url: `https://bitbucket.org/${repository}/deployments/${d.uuid}`,
+    }));
+
+    return { available: true, data: deployments };
+  } catch (error) {
+    return {
+      available: false,
+      data: [],
+      error: formatError(error),
+    };
+  }
+}
+
+function normalizeDeploymentStatus(status?: string): BitbucketDeployment['status'] {
+  const upper = (status || '').toUpperCase();
+  if (upper === 'SUCCESSFUL' || upper === 'COMPLETED') return 'SUCCESSFUL';
+  if (upper === 'FAILED' || upper === 'STOPPED') return 'FAILED';
+  return 'IN_PROGRESS';
+}
+
+function normalizeJiraIssue(issue: RawJiraIssue, baseUrl: string): JiraEpic {
+  const fields = issue.fields || {};
+  return {
+    key: issue.key,
+    summary: fields.summary || issue.key,
+    status: fields.status?.name || 'Open',
+    fixVersions: (fields.fixVersions || []).map((v) => v.name).filter((n): n is string => Boolean(n)),
+    assignee: fields.assignee?.accountId
+      ? {
+          accountId: fields.assignee.accountId,
+          displayName: fields.assignee.displayName || fields.assignee.accountId,
+        }
+      : undefined,
+    updated: fields.updated || new Date().toISOString(),
+    created: fields.created,
+    labels: fields.labels || [],
+    issueType: fields.issuetype?.name,
+    url: `${baseUrl}/browse/${issue.key}`,
+    customFields: {},
+  };
+}
+
+function mapIssueLinkToEdge(
+  issueKey: string,
+  link: NonNullable<NonNullable<RawJiraIssue['fields']>['issuelinks']>[number],
+  updated?: string,
+): GraphDependencyEdge | null {
+  const linkLabel = `${link.type?.name || ''} ${link.type?.outward || ''} ${link.type?.inward || ''}`.toLowerCase();
+  let relationship: GraphDependencyEdge['relationship'] = 'relates_to';
+  if (linkLabel.includes('block')) relationship = 'blocks';
+  else if (linkLabel.includes('depend')) relationship = 'depends_on';
+  else if (linkLabel.includes('duplicat')) relationship = 'duplicates';
+
+  const sourceProject = issueKey.split('-')[0].toUpperCase();
+  const createdAt = updated || new Date().toISOString();
+
+  if (link.outwardIssue?.key) {
+    const targetKey = link.outwardIssue.key;
+    return {
+      source: { type: 'issue', id: issueKey, projectKey: sourceProject },
+      target: { type: 'issue', id: targetKey, projectKey: targetKey.split('-')[0].toUpperCase() },
+      relationship,
+      createdAt,
+    };
+  }
+
+  if (link.inwardIssue?.key) {
+    const otherKey = link.inwardIssue.key;
+    return {
+      source: { type: 'issue', id: otherKey, projectKey: otherKey.split('-')[0].toUpperCase() },
+      target: { type: 'issue', id: issueKey, projectKey: sourceProject },
+      relationship,
+      createdAt,
+    };
+  }
+
+  return null;
 }
