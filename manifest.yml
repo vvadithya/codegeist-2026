@@ -14,7 +14,26 @@ resources:
   - key: dashboard
     path: src/ui/index.tsx
 
+permissions:
+  scopes:
+    - storage:app
+
 app:
-  id: ari:cloud:ecosystem::app/your-app-id-here
+  id: ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86
   runtime:
     name: nodejs22.x
+  storage:
+    entities:
+      - name: user-dismissals
+        attributes:
+          id: { type: string }
+          userAccountId: { type: string }
+          riskId: { type: string }
+          dismissedAt: { type: string }
+          reason: { type: string }
+        indexes:
+          - name: by-user
+            partition:
+              - userAccountId
+            range:
+              - riskId

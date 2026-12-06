@@ -23,9 +23,11 @@ forge deploy -e development
 forge install -e development --product jira --site your-site.atlassian.net
 ```
 
-Open any Jira project on that site and select **Risk Radar** in the project navigation. The page shows the seven `PLATFORM` sample risks, regardless of the current Jira project key. Check that the severity, category, and status filters work and that **Show evidence** expands the source links. The fixture includes sample URLs.
+Open any Jira project on that site and select **Risk Radar** in the project navigation. The page starts with seven `PLATFORM` sample risks, regardless of the current Jira project key. Check that the severity, category, and status filters work and that **Show evidence** expands the source links. The fixture includes sample URLs. **Acknowledge** changes the risk’s status for your account. **Dismiss** hides it for your account, including after refresh.
 
 After the initial deploy and install, run `forge tunnel -e development` for local development. If you already installed the app on the site, use `forge install --upgrade` with the same environment, product, and site flags after changing the manifest. The development manifest registers the mock dashboard. The live ingestion, recompute, storage, Rovo, and MCP code is kept in `src/` for later integration.
+
+The dashboard actions need the `storage:app` scope. Redeploy and upgrade an existing Jira installation to grant it. To measure dashboard component coverage, run `npm run test:ui -- --coverage --coverage.include=src/ui/components/*.tsx`.
 
 ## Architecture
 

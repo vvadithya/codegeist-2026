@@ -5,7 +5,7 @@ import type { RiskFilters } from '../components/FilterBar';
 import { useRiskSnapshot } from '../hooks';
 
 export function Dashboard() {
-  const { state, reload } = useRiskSnapshot();
+  const { state, reload, pending, actionError, actOnRisk } = useRiskSnapshot();
   const [filters, setFilters] = useState<RiskFilters>({
     severity: [],
     category: [],
@@ -42,10 +42,21 @@ export function Dashboard() {
         <Text color="color.text.subtle">
           Sample data for {snapshot.projectKey} · Computed {computedAt} UTC
         </Text>
-        <Button onClick={reload}>Refresh</Button>
+        <Button onClick={reload} isDisabled={Object.keys(pending).length > 0}>Refresh</Button>
       </Inline>
+      {actionError && (
+        <SectionMessage appearance="error">
+          <Text>{actionError}</Text>
+        </SectionMessage>
+      )}
       <FilterBar filters={filters} onChange={setFilters} />
-      <RiskList risks={snapshot.risks} filters={filters} />
+      <RiskList
+        risks={snapshot.risks.filter((risk) => pending[risk.id] !== 'dismissRisk')}
+        filters={filters}
+        onDismiss={(id) => actOnRisk(id, 'dismissRisk')}
+        onAcknowledge={(id) => actOnRisk(id, 'acknowledgeRisk')}
+        isAcknowledging={(id) => pending[id] === 'acknowledgeRisk'}
+      />
     </Stack>
   );
 }

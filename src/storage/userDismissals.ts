@@ -8,15 +8,8 @@ export function makeDismissalKey(userAccountId: string, riskId: string): string 
 }
 
 export async function getUserDismissal(userAccountId: string, riskId: string): Promise<UserDismissal | null> {
-  try {
-    const entity = storage.entity<UserDismissal>(ENTITY_KEY);
-    const key = makeDismissalKey(userAccountId, riskId);
-    const result = await entity.get(key);
-    return result || null;
-  } catch (error) {
-    console.error(`Failed to get dismissal for ${userAccountId}:${riskId}:`, error);
-    return null;
-  }
+  const entity = storage.entity<UserDismissal>(ENTITY_KEY);
+  return (await entity.get(makeDismissalKey(userAccountId, riskId))) ?? null;
 }
 
 export async function setUserDismissal(dismissal: UserDismissal): Promise<void> {
@@ -42,9 +35,16 @@ export async function deleteUserDismissal(userAccountId: string, riskId: string)
 
 export async function getUserDismissals(userAccountId: string): Promise<UserDismissal[]> {
   try {
-    const entity = storage.entity<UserDismissal>(ENTITY_KEY);
-    const results = await entity.query().where('userAccountId', 'equals', userAccountId).getMany();
-    return results.map((r) => r.value);
+    const query = storage.entity<UserDismissal>(ENTITY_KEY)
+      .query().index('by-user', { partition: [userAccountId] });
+    const dismissals: UserDismissal[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await (cursor ? query.cursor(cursor) : query).getMany();
+      dismissals.push(...page.results.map((result) => result.value));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return dismissals;
   } catch (error) {
     console.error(`Failed to get dismissals for user ${userAccountId}:`, error);
     return [];

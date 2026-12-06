@@ -6,7 +6,15 @@ import type { RiskFilters } from './FilterBar';
 
 const severityOrder: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
-export function RiskList({ risks, filters }: { risks: Risk[]; filters: RiskFilters }) {
+interface RiskListProps {
+  risks: Risk[];
+  filters: RiskFilters;
+  onDismiss: (id: string) => void;
+  onAcknowledge: (id: string) => void;
+  isAcknowledging: (id: string) => boolean;
+}
+
+export function RiskList({ risks, filters, onDismiss, onAcknowledge, isAcknowledging }: RiskListProps) {
   const visibleRisks = risks
     .filter((risk) =>
       (filters.severity.length === 0 || filters.severity.includes(risk.severity)) &&
@@ -27,7 +35,15 @@ export function RiskList({ risks, filters }: { risks: Risk[]; filters: RiskFilte
       <Text color="color.text.subtle">
         Showing {visibleRisks.length} of {risks.length} risks
       </Text>
-      {visibleRisks.map((risk) => <RiskCard key={risk.id} risk={risk} />)}
+      {visibleRisks.map((risk) => (
+        <RiskCard
+          key={risk.id}
+          risk={risk}
+          onDismiss={() => onDismiss(risk.id)}
+          onAcknowledge={() => onAcknowledge(risk.id)}
+          isAcknowledging={isAcknowledging(risk.id)}
+        />
+      ))}
     </Stack>
   );
 }

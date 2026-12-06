@@ -10,7 +10,14 @@ const rowStyle = xcss({
   paddingBlockStart: 'space.200',
 });
 
-export function RiskCard({ risk }: { risk: Risk }) {
+interface RiskCardProps {
+  risk: Risk;
+  onDismiss: () => void;
+  onAcknowledge: () => void;
+  isAcknowledging: boolean;
+}
+
+export function RiskCard({ risk, onDismiss, onAcknowledge, isAcknowledging }: RiskCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -24,11 +31,21 @@ export function RiskCard({ risk }: { risk: Risk }) {
         </Inline>
         <Heading as="h3" size="small">{risk.title}</Heading>
         <Text>{risk.description}</Text>
-        {risk.evidence.length > 0 && (
-          <Button appearance="subtle" spacing="none" onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Hide evidence' : `Show evidence (${risk.evidence.length})`}
+        <Inline space="space.100" shouldWrap>
+          {risk.evidence.length > 0 && (
+            <Button appearance="subtle" onClick={() => setExpanded(!expanded)}>
+              {expanded ? 'Hide evidence' : `Show evidence (${risk.evidence.length})`}
+            </Button>
+          )}
+          {risk.status === 'open' && (
+            <Button appearance="subtle" onClick={onAcknowledge} isDisabled={isAcknowledging}>
+              {isAcknowledging ? 'Acknowledging…' : 'Acknowledge'}
+            </Button>
+          )}
+          <Button appearance="subtle" onClick={onDismiss} isDisabled={isAcknowledging}>
+            Dismiss
           </Button>
-        )}
+        </Inline>
         {expanded && (
           <Stack space="space.100">
             {risk.evidence.map((item) => (
