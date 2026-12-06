@@ -6,9 +6,81 @@ modules:
       render: native
       resolver:
         function: dashboard-resolver
+  rovo:agent:
+    - key: risk-radar-agent
+      name: Risk Radar
+      description: Find delivery risks and their source evidence in the Risk Radar sample snapshot.
+      prompt: |
+        Use ask-risk-radar for risk questions and questions about what you can do.
+        Pass the user's original question as query. Pass projectKey only if the user names a project.
+        Use the action's answer and preserve its evidence links and risk IDs.
+        State that it is sample data. Never invent risks, project keys, or citations.
+      conversationStarters:
+        - What's at risk in PLATFORM?
+        - Show critical risks
+        - Explain RISK-001
+      actions:
+        - ask-risk-radar
+  rovo:mcp:
+    - key: risk-radar-mcp
+      name: Risk Radar MCP
+      tools:
+        - get_risk_report
+  action:
+    - key: ask-risk-radar
+      name: Ask Risk Radar
+      function: risk-radar-answer
+      actionVerb: GET
+      description: Answer a risk question or explain what Risk Radar can do. Returns cited sample risks.
+      inputs:
+        query:
+          title: Question
+          type: string
+          required: true
+          description: The user's original question, including any risk ID, severity, category, or project key.
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: A Jira project key explicitly given in the question. Omit if the user gives no project key.
+    - key: get_risk_report
+      name: Get risk report
+      function: risk-radar-report
+      actionVerb: GET
+      description: Retrieve structured sample risks for a Jira project, including IDs and source evidence URLs.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: The sample project key PLATFORM (PLAT also works).
+        severity:
+          title: Severity
+          type: string
+          required: false
+          description: One of critical, high, medium, low, or info.
+        category:
+          title: Category
+          type: string
+          required: false
+          description: A category key, such as deployment_drift or blocked_critical_path.
+        timeframe:
+          title: Timeframe
+          type: string
+          required: false
+          description: Return risks created within this many days, in ISO 8601 day format such as P30D.
+        limit:
+          title: Result limit
+          type: integer
+          required: false
+          description: Maximum number of risks to return, from 1 to 200. Defaults to 50.
   function:
     - key: dashboard-resolver
       handler: resolvers/dashboardResolver.handler
+    - key: risk-radar-answer
+      handler: functions/rovo/agent.handler
+    - key: risk-radar-report
+      handler: functions/mcp/getRiskReport.handler
 
 resources:
   - key: dashboard

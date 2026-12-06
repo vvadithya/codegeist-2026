@@ -18,6 +18,6 @@
     },
     "types": ["vitest/globals", "node"]
   },
-  "include": ["src/ui/**/*", "src/resolvers/**/*", "src/test/**/*", "vitest.config.ts"],
+  "include": ["src/ui/**/*", "src/resolvers/**/*", "src/functions/rovo/**/*", "src/functions/mcp/**/*", "src/test/**/*", "vitest.config.ts"],
   "exclude": ["node_modules", "dist", "build"]
 }

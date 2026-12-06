@@ -25,9 +25,15 @@ forge install -e development --product jira --site your-site.atlassian.net
 
 Open any Jira project on that site and select **Risk Radar** in the project navigation. The page starts with seven `PLATFORM` sample risks, regardless of the current Jira project key. Check that the severity, category, and status filters work and that **Show evidence** expands the source links. The fixture includes sample URLs. **Acknowledge** changes the risk’s status for your account. **Dismiss** hides it for your account, including after refresh.
 
-After the initial deploy and install, run `forge tunnel -e development` for local development. If you already installed the app on the site, use `forge install --upgrade` with the same environment, product, and site flags after changing the manifest. The development manifest registers the mock dashboard. The live ingestion, recompute, storage, Rovo, and MCP code is kept in `src/` for later integration.
+After the initial deploy and install, run `forge tunnel -e development` for local development. If you already installed the app on the site, use `forge install --upgrade` with the same environment, product, and site flags after changing the manifest. The dashboard, Rovo, and MCP share the checked-in sample snapshot.
 
 The dashboard actions need the `storage:app` scope. Redeploy and upgrade an existing Jira installation to grant it. To measure dashboard component coverage, run `npm run test:ui -- --coverage --coverage.include=src/ui/components/*.tsx`.
+
+## Try Rovo and MCP
+
+- In Rovo Chat, select the **Risk Radar** agent. Try “What can you do?”, “Show critical risks”, or “Explain RISK-001”. The response should include the risk ID and citations from the `PLATFORM` sample snapshot.
+- In Rovo Studio you can add **Get risk report** to a custom agent. For an external client, a site or organization admin must first enable the tool under **Atlassian Administration → Apps → Sites → your site → Connected apps**, in the Forge app’s settings. Set the client’s remote MCP URL to `https://mcp.atlassian.com/forge/<appId>`, using the UUID from `app.id`, then complete OAuth for the Jira site. [Rovo MCP connection docs](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/)
+- Invoke `get_risk_report` with `{"projectKey":"PLATFORM","limit":5}`. `PLAT` is also accepted. Optional filters are `severity`, `category`, and `timeframe` (e.g. `P30D`, measured from today). The response summary covers the full snapshot. Filters and limits apply to `risks`. Evidence URLs are sample links.
 
 ## Architecture
 

@@ -1,9 +1,7 @@
 import { makeResolver } from '@forge/resolver';
-import sampleSnapshot from '../../resources/mocks/expected-risks.json';
+import { demoSnapshot as snapshot } from '../risk/demoSnapshot';
 import type { RiskSnapshot } from '../types';
 import { acknowledgeRisk, applyUserRiskActions, dismissRisk } from './dashboardRiskActions';
-
-const snapshot = sampleSnapshot as RiskSnapshot;
 
 function requireAccountId(accountId: unknown): string {
   if (typeof accountId !== 'string' || accountId.length === 0) {
