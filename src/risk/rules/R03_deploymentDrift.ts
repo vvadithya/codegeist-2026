@@ -22,7 +22,7 @@ export function detectDeploymentDrift(context: R03Context): Risk[] {
   const timestamp = getIsoNow(now);
 
   const prodDeployments = deployments.filter(
-    (d) => /^prod(uction)?$/i.test(d.environment.trim()) && d.status === 'SUCCESSFUL',
+    (d) => /^prod(uction)?$/i.test((d.environment || '').trim()) && d.status === 'SUCCESSFUL',
   );
 
   const eligibleEpics = epics.filter(

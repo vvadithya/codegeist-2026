@@ -69,8 +69,8 @@ function jsonResponse(body: unknown, status = 200) {
 beforeEach(() => {
   kvRecords.clear();
   entityRecords.clear();
-  jiraMock.mockReset();
-  confluenceMock.mockReset();
+  jiraMock.mockReset().mockResolvedValue(jsonResponse({ issues: [] }));
+  confluenceMock.mockReset().mockResolvedValue(jsonResponse({ results: [] }));
 });
 
 describe('ingestion deduplication and cache invalidation', () => {
@@ -94,9 +94,9 @@ describe('ingestion deduplication and cache invalidation', () => {
       issue: { id: '1', key: 'PLAT-1', fields: {} },
       changelog: { items: [{ field: 'status', fromString: 'To Do', toString: 'In Progress' }] },
     });
-    expect(kvRecords.has(cacheKeyFor('jira-epics', 'PLAT'))).toBe(false);
+    expect(kvRecords.get(cacheKeyFor('jira-epics', 'PLAT'))).toEqual([]);
 
-    // Duplicate event does not re-invalidate
+    // Duplicate event does not re-invalidate or re-sync
     kvRecords.set(cacheKeyFor('jira-epics', 'PLAT'), [{ key: 'PLAT-1' }]);
     await jiraHandler({
       webhookEvent: 'jira:issue_updated',
@@ -104,14 +104,14 @@ describe('ingestion deduplication and cache invalidation', () => {
       issue: { id: '1', key: 'PLAT-1', fields: {} },
       changelog: { items: [{ field: 'status', fromString: 'To Do', toString: 'In Progress' }] },
     });
-    expect(kvRecords.has(cacheKeyFor('jira-epics', 'PLAT'))).toBe(true);
+    expect(kvRecords.get(cacheKeyFor('jira-epics', 'PLAT'))).toEqual([{ key: 'PLAT-1' }]);
 
     await confluenceHandler({
       event: 'page_updated',
       timestamp: 200,
       page: { id: '101', title: 'ADR', version: { number: 2 }, space: { key: 'ARCH' } },
     });
-    expect(kvRecords.has(cacheKeyFor('confluence-pages', 'PLAT'))).toBe(false);
+    expect(kvRecords.get(cacheKeyFor('confluence-pages', 'PLAT'))).toEqual([]);
 
     await bitbucketHandler({
       eventKey: 'deployment_updated',
@@ -223,5 +223,57 @@ describe('live syncProject and recomputeProject', () => {
 
     // Ensure explicit setRiskSnapshot works cleanly
     await setRiskSnapshot(saved!);
+  });
+
+  it('refreshes stored RiskSnapshot when a relevant Jira issue update arrives', async () => {
+    jiraMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+      if (url.includes('/serverInfo')) {
+        return jsonResponse({ baseUrl: 'https://one-atlas-glbw.atlassian.net' });
+      }
+      if (url.includes('/search/jql')) {
+        const parsed = init?.body ? (JSON.parse(init.body) as { jql?: string }) : {};
+        if (parsed.jql?.includes('issuetype = Epic')) {
+          return jsonResponse({
+            issues: [
+              {
+                key: 'PLAT-10',
+                fields: {
+                  summary: 'Gateway',
+                  status: { name: 'In Progress' },
+                  assignee: { accountId: 'u1', displayName: 'Mitch' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [],
+                },
+              },
+              {
+                key: 'PLAT-11',
+                fields: {
+                  summary: 'Auth',
+                  status: { name: 'In Progress' },
+                  assignee: { accountId: 'u1', displayName: 'Mitch' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [],
+                },
+              },
+            ],
+          });
+        }
+        return jsonResponse({ issues: [] });
+      }
+      return jsonResponse([]);
+    });
+    confluenceMock.mockResolvedValue(jsonResponse({ results: [] }));
+
+    await jiraHandler({
+      webhookEvent: 'jira:issue_updated',
+      timestamp: 999,
+      issue: { id: '10', key: 'PLAT-10', fields: {} },
+      changelog: { items: [{ field: 'assignee', fromString: 'Unassigned', toString: 'Mitch' }] },
+    });
+
+    const refreshed = await getRiskSnapshot('PLAT');
+    expect(refreshed?.risks.some((r) => r.category === 'single_point_of_failure')).toBe(true);
   });
 });

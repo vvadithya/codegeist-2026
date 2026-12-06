@@ -1,7 +1,7 @@
 import { storage } from '@forge/api';
 import { computeRiskSnapshot } from '../../risk/engine';
 import { getConfiguredProjects, getProjectMappings, getProjectRuleConfig } from '../../storage/riskConfig';
-import { getRiskSnapshot, setRiskSnapshot } from '../../storage/riskSnapshots';
+import { cleanupStaleSnapshots, getRiskSnapshot, setRiskSnapshot } from '../../storage/riskSnapshots';
 import type { RiskSnapshot } from '../../types';
 import type {
   BitbucketDeployment,
@@ -66,6 +66,11 @@ export async function handler(): Promise<void> {
         failureCount++;
         console.error(`Scheduled recompute failed for ${projectKey}:`, error);
       }
+    }
+
+    const cleaned = await cleanupStaleSnapshots(30);
+    if (cleaned.length > 0) {
+      console.log(`Cleaned up stale snapshots (>30d): ${cleaned.join(', ')}`);
     }
 
     console.log(`Scheduled risk recomputation completed: ${successCount} succeeded, ${failureCount} failed`);

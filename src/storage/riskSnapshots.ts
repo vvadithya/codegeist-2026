@@ -3,6 +3,7 @@ import type { RiskSnapshot } from '../types';
 
 const ENTITY_KEY = 'risk-snapshots';
 const INDEX_BY_PROJECT = 'by-project';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function normalizeProjectKey(projectKey: string): string {
   return projectKey.trim().toUpperCase();
@@ -59,4 +60,23 @@ export async function getAllRiskSnapshots(): Promise<RiskSnapshot[]> {
     console.error('Failed to get all risk snapshots:', error);
     return [];
   }
+}
+
+export async function cleanupStaleSnapshots(
+  retentionDays = 30,
+  nowMs = Date.now(),
+): Promise<string[]> {
+  const cutoffMs = nowMs - retentionDays * DAY_MS;
+  const snapshots = await getAllRiskSnapshots();
+  const deletedProjects: string[] = [];
+
+  for (const snapshot of snapshots) {
+    const computedMs = Date.parse(snapshot.computedAt);
+    if (!Number.isNaN(computedMs) && computedMs < cutoffMs) {
+      await deleteRiskSnapshot(snapshot.projectKey);
+      deletedProjects.push(snapshot.projectKey);
+    }
+  }
+
+  return deletedProjects;
 }

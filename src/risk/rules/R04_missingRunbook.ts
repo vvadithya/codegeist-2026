@@ -32,10 +32,10 @@ export function detectMissingRunbook(context: R04Context): Risk[] {
   const timestamp = getIsoNow(now);
   const risks: Risk[] = [];
 
-  const runbookPages = pages.filter((p) => p.labels.some((l) => l.toLowerCase() === 'runbook'));
+  const runbookPages = pages.filter((p) => (p.labels || []).some((l) => l.toLowerCase() === 'runbook'));
 
   const prodDeployments = deployments.filter(
-    (d) => /^prod(uction)?$/i.test(d.environment.trim()) && d.status === 'SUCCESSFUL',
+    (d) => /^prod(uction)?$/i.test((d.environment || '').trim()) && d.status === 'SUCCESSFUL',
   );
 
   const deployedRepos = Array.from(new Set(prodDeployments.map((d) => d.repository)));

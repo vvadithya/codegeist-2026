@@ -237,3 +237,29 @@ it('keeps a recomputed risk hidden for the user who dismissed its stable ID', as
   expect(visible.risks).toEqual(next.risks.filter(({ id }) => id !== detectedRisk.id));
   expect((await applyUserRiskActions(next, 'two')).risks).toEqual(next.risks);
 });
+
+it('serves 50-risk live snapshots with p95 latency well under 500ms', async () => {
+  const typedSampleRisk = sampleRisk as RiskSnapshot['risks'][number];
+  const fiftyRisks: RiskSnapshot['risks'] = Array.from({ length: 50 }, (_, index) => ({
+    ...typedSampleRisk,
+    id: `risk-perf-${index + 1}`,
+    projectKey: 'MOBL',
+  }));
+  seedLiveSnapshot({
+    ...(sampleSnapshot as RiskSnapshot),
+    projectKey: 'MOBL',
+    risks: fiftyRisks,
+  });
+
+  const durationsMs: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    const start = performance.now();
+    const res = await loadSnapshot('one', 'MOBL');
+    durationsMs.push(performance.now() - start);
+    expect(res.risks).toHaveLength(50);
+  }
+
+  durationsMs.sort((a, b) => a - b);
+  const p95 = durationsMs[Math.floor(durationsMs.length * 0.95) - 1];
+  expect(p95).toBeLessThan(500);
+});

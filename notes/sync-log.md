@@ -81,6 +81,12 @@ Each entry: `## YYYY-MM-DD — Track X — [Status|Blocker|Decision|Handoff|Cont
 - Polished `src/ui/pages/Dashboard.tsx`, `useRiskSnapshot.ts`, `RiskCard.tsx`, and `RiskList.tsx`: `Live data` / `Sample data` badge, clickable severity summary chips, `Sync now` button, and `React.memo` list/card optimization.
 - Updated `manifest.yml` Rovo/MCP prompts/starters and `docs/submission/demo-writeup.md`.
 
+## 2026-12-07 — Both — Status
+**CP3/CP4 Polish Freeze & Production Deployment Ready**
+- Removed `webtrigger` (`sync-risk-radar`) so the app uses in-app `syncProjectSnapshot` and is **Runs on Atlassian** eligible.
+- Added 30-day stale snapshot cleanup (`cleanupStaleSnapshots` in `src/storage/riskSnapshots.ts`), real-time event-to-snapshot refresh in `jiraIssueUpdated.ts` / `confluencePageUpdated.ts` / `bitbucketDeployment.ts`, and resolver p95 (<500ms) benchmark coverage.
+- Finalized `docs/submission/demo-script.md` and `docs/submission/demo-writeup.md` for Codegeist 2026 submission; remaining team step is recording the <5-minute YouTube demo video and enabling the shareable install link in Developer Console Distribution.
+
 ---
 
 ## Template for Future Entries

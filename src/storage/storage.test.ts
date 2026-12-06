@@ -12,6 +12,7 @@ import {
   setProjectRuleConfig,
 } from './riskConfig';
 import {
+  cleanupStaleSnapshots,
   deleteRiskSnapshot,
   getAllRiskSnapshots,
   getRiskSnapshot,
@@ -128,6 +129,18 @@ describe('riskSnapshots storage', () => {
 
     await deleteRiskSnapshot('plat');
     expect(await getRiskSnapshot('PLAT')).toBeNull();
+  });
+
+  it('cleans up snapshots older than 30 days while retaining recent snapshots', async () => {
+    const stale = { ...makeSnapshot('OLD', 1), computedAt: '2026-10-01T00:00:00.000Z' };
+    const fresh = { ...makeSnapshot('NEW', 2), computedAt: '2026-12-05T00:00:00.000Z' };
+    await setRiskSnapshot(stale);
+    await setRiskSnapshot(fresh);
+
+    const deleted = await cleanupStaleSnapshots(30, Date.parse('2026-12-07T00:00:00.000Z'));
+    expect(deleted).toEqual(['OLD']);
+    expect(await getRiskSnapshot('OLD')).toBeNull();
+    expect(await getRiskSnapshot('NEW')).not.toBeNull();
   });
 });
 

@@ -87,9 +87,6 @@ modules:
     - key: nightly-risk-recompute
       function: nightly-recompute
       interval: day
-  webtrigger:
-    - key: sync-risk-radar
-      function: manual-sync-trigger
   function:
     - key: dashboard-resolver
       handler: resolvers/dashboardResolver.handler
@@ -103,8 +100,6 @@ modules:
       handler: functions/ingestion/confluencePageUpdated.handler
     - key: nightly-recompute
       handler: functions/triggers/nightlyRiskRecompute.handler
-    - key: manual-sync-trigger
-      handler: functions/triggers/manualSyncTrigger.handler
 
 resources:
   - key: dashboard

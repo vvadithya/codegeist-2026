@@ -1,5 +1,6 @@
 import { getConfiguredProjects, getProjectMappings } from '../../storage/riskConfig';
 import type { BitbucketDeploymentPayload } from '../../types/ingestion';
+import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import {
   invalidateProjectCaches,
   isEventProcessed,
@@ -25,6 +26,9 @@ export async function handler(payload: BitbucketDeploymentPayload): Promise<void
         invalidateProjectCaches(projectKey, ['bitbucket-deployments']),
       ),
     );
+    for (const projectKey of affectedProjects) {
+      await recomputeProject(projectKey, { forceFetch: true });
+    }
     await markEventProcessed(dedupeKey);
 
     console.log(

@@ -1,5 +1,6 @@
 import { getConfiguredProjects, getProjectMappings } from '../../storage/riskConfig';
 import type { ConfluencePageUpdatedPayload } from '../../types/ingestion';
+import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import {
   invalidateProjectCaches,
   isEventProcessed,
@@ -43,6 +44,9 @@ export async function handler(payload: ConfluencePageUpdatedPayload | ForgeConfl
     await Promise.all(
       affectedProjects.map((projectKey) => invalidateProjectCaches(projectKey, ['confluence-pages'])),
     );
+    for (const projectKey of affectedProjects) {
+      await recomputeProject(projectKey, { forceFetch: true });
+    }
     await markEventProcessed(dedupeKey);
 
     console.log(

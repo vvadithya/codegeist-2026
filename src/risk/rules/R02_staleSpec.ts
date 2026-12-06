@@ -38,8 +38,8 @@ export function detectStaleSpec(context: R02Context): Risk[] {
 
   const specPages = pages.filter(
     (p) =>
-      p.labels.some((l) => SPEC_LABELS.has(l.trim().toLowerCase())) ||
-      SPEC_TITLE_PATTERN.test(p.title),
+      (p.labels || []).some((l) => SPEC_LABELS.has(l.trim().toLowerCase())) ||
+      SPEC_TITLE_PATTERN.test(p.title || ''),
   );
   const activeEpics = epics.filter((e) => !isEpicClosed(e.status));
   const relatesToEdges = graphEdges.filter(
