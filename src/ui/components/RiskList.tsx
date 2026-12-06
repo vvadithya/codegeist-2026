@@ -1,8 +1,9 @@
+import { memo } from 'react';
 import { Stack, Text } from '@forge/react';
 import type { Risk, RiskSeverity } from '../../types';
 import { EmptyState } from './EmptyState';
-import { RiskCard } from './RiskCard';
 import type { RiskFilters } from './FilterBar';
+import { RiskCard } from './RiskCard';
 
 const severityOrder: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
@@ -14,16 +15,24 @@ interface RiskListProps {
   isAcknowledging: (id: string) => boolean;
 }
 
-export function RiskList({ risks, filters, onDismiss, onAcknowledge, isAcknowledging }: RiskListProps) {
+export const RiskList = memo(function RiskList({
+  risks,
+  filters,
+  onDismiss,
+  onAcknowledge,
+  isAcknowledging,
+}: RiskListProps) {
   const visibleRisks = risks
-    .filter((risk) =>
-      (filters.severity.length === 0 || filters.severity.includes(risk.severity)) &&
-      (filters.category.length === 0 || filters.category.includes(risk.category)) &&
-      (filters.status.length === 0 || filters.status.includes(risk.status)),
+    .filter(
+      (risk) =>
+        (filters.severity.length === 0 || filters.severity.includes(risk.severity)) &&
+        (filters.category.length === 0 || filters.category.includes(risk.category)) &&
+        (filters.status.length === 0 || filters.status.includes(risk.status)),
     )
-    .sort((a, b) =>
-      severityOrder.indexOf(a.severity) - severityOrder.indexOf(b.severity) ||
-      b.confidence - a.confidence,
+    .sort(
+      (a, b) =>
+        severityOrder.indexOf(a.severity) - severityOrder.indexOf(b.severity) ||
+        b.confidence - a.confidence,
     );
 
   if (visibleRisks.length === 0) {
@@ -46,4 +55,4 @@ export function RiskList({ risks, filters, onDismiss, onAcknowledge, isAcknowled
       ))}
     </Stack>
   );
-}
+});

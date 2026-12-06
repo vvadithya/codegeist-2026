@@ -9,16 +9,16 @@ modules:
   rovo:agent:
     - key: risk-radar-agent
       name: Risk Radar
-      description: Find delivery risks and their source evidence in the Risk Radar sample snapshot.
+      description: Find delivery risks and their source evidence across live Risk Radar project snapshots.
       prompt: |
         Use ask-risk-radar for risk questions and questions about what you can do.
         Pass the user's original question as query. Pass projectKey only if the user names a project.
-        Use the action's answer and preserve its evidence links and risk IDs.
-        State that it is sample data. Never invent risks, project keys, or citations.
+        Use the action's answer and preserve its evidence links, risk IDs, and live vs sample data label.
+        Never invent risks, project keys, or citations.
       conversationStarters:
-        - What's at risk in PLATFORM?
-        - Show critical risks
-        - Explain RISK-001
+        - What's at risk in MOBL?
+        - What's at risk in PLAT?
+        - Show high risks
       actions:
         - ask-risk-radar
   rovo:mcp:
@@ -31,7 +31,7 @@ modules:
       name: Ask Risk Radar
       function: risk-radar-answer
       actionVerb: GET
-      description: Answer a risk question or explain what Risk Radar can do. Returns cited sample risks.
+      description: Answer a risk question or explain what Risk Radar can do using live snapshots (with sample fallback).
       inputs:
         query:
           title: Question
@@ -47,13 +47,13 @@ modules:
       name: Get risk report
       function: risk-radar-report
       actionVerb: GET
-      description: Retrieve structured sample risks for a Jira project, including IDs and source evidence URLs.
+      description: Retrieve structured risks for a Jira project from live snapshots (falling back to sample data if unsynced), including IDs and source evidence URLs.
       inputs:
         projectKey:
           title: Jira project key
           type: string
           required: true
-          description: The sample project key PLATFORM (PLAT also works).
+          description: Jira project key such as MOBL, PLAT, or PLATFORM (sample fallback).
         severity:
           title: Severity
           type: string

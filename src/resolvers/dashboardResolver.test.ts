@@ -1,70 +1,218 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import deployments from '../../resources/mocks/bitbucket-deployments.json';
 import sampleSnapshot from '../../resources/mocks/expected-risks.json';
 import epics from '../../resources/mocks/jira-epics.json';
-import deployments from '../../resources/mocks/bitbucket-deployments.json';
 import { computeRiskSnapshot } from '../risk/engine';
 import type { BitbucketDeployment, RiskSnapshot } from '../types';
+import { handler, type DashboardSnapshot } from './dashboardResolver';
 import { applyUserRiskActions, dismissRisk } from './dashboardRiskActions';
-import { handler } from './dashboardResolver';
 
-const { records } = vi.hoisted(() => ({ records: new Map<string, unknown>() }));
-
-vi.mock('@forge/api', () => ({
-  storage: {
-    entity: (name: string) => ({
-      get: async (key: string) => records.get(`${name}/${key}`),
-      set: async (key: string, value: unknown) => { records.set(`${name}/${key}`, value); },
-    }),
-    get: async (key: string) => records.get(key),
-    set: async (key: string, value: unknown) => { records.set(key, value); },
-  },
+const { kvRecords, entityRecords, jiraMock, confluenceMock } = vi.hoisted(() => ({
+  kvRecords: new Map<string, unknown>(),
+  entityRecords: new Map<string, Map<string, unknown>>(),
+  jiraMock: vi.fn(),
+  confluenceMock: vi.fn(),
 }));
 
-const risk = sampleSnapshot.risks[0];
+function getEntityMap(name: string) {
+  let map = entityRecords.get(name);
+  if (!map) {
+    map = new Map<string, unknown>();
+    entityRecords.set(name, map);
+  }
+  return map;
+}
 
-function invoke(functionKey: string, accountId?: string, payload?: unknown) {
+vi.mock('@forge/api', () => {
+  const apiObj = {
+    asApp: () => ({
+      requestJira: jiraMock,
+      requestConfluence: confluenceMock,
+    }),
+    fetch: vi.fn(),
+  };
+  return {
+    default: apiObj,
+    route: (strings: TemplateStringsArray, ...values: unknown[]) =>
+      strings.reduce((acc, str, idx) => acc + str + (values[idx] ?? ''), ''),
+    storage: {
+      entity: (name: string) => {
+        const map = getEntityMap(name);
+        return {
+          get: async (key: string) => map.get(key),
+          set: async (key: string, value: unknown) => {
+            map.set(key, value);
+          },
+          delete: async (key: string) => {
+            map.delete(key);
+          },
+          query: () => ({
+            index: () => {
+              const buildBuilder = (cursor?: string) => ({
+                cursor: (next: string) => buildBuilder(next),
+                getMany: async () => {
+                  const items = Array.from(map.entries()).map(([key, value]) => ({ key, value }));
+                  const start = cursor ? Number(cursor) : 0;
+                  return { results: items.slice(start), nextCursor: undefined };
+                },
+              });
+              return buildBuilder();
+            },
+          }),
+        };
+      },
+      get: async (key: string) => kvRecords.get(key),
+      set: async (key: string, value: unknown) => {
+        kvRecords.set(key, value);
+      },
+      delete: async (key: string) => {
+        kvRecords.delete(key);
+      },
+    },
+  };
+});
+
+const sampleRisk = sampleSnapshot.risks[0];
+
+function invoke(
+  functionKey: string,
+  accountId?: string,
+  payload?: unknown,
+  projectKey?: string,
+) {
   return handler(
-    { call: { functionKey, payload }, context: { accountId: 'untrusted-context' } },
+    {
+      call: { functionKey, payload },
+      context: {
+        accountId: 'untrusted-context',
+        ...(projectKey ? { extension: { project: { key: projectKey } } } : {}),
+      },
+    },
     { principal: { accountId } },
   );
 }
 
-async function loadSnapshot(accountId: string) {
-  return (await invoke('getRiskSnapshot', accountId)) as RiskSnapshot;
+async function loadSnapshot(accountId: string, projectKey?: string) {
+  return (await invoke('getRiskSnapshot', accountId, undefined, projectKey)) as DashboardSnapshot;
 }
 
-beforeEach(() => records.clear());
+function seedLiveSnapshot(snapshot: RiskSnapshot) {
+  getEntityMap('risk-snapshots').set(snapshot.projectKey, snapshot);
+}
 
-it('returns the sample snapshot and its evidence through the dashboard invoke key', async () => {
-  expect(await loadSnapshot('one')).toEqual(sampleSnapshot);
+beforeEach(() => {
+  kvRecords.clear();
+  entityRecords.clear();
+  jiraMock.mockReset();
+  confluenceMock.mockReset();
 });
 
-it('persists a dismissal for the signed-in user and refreshes their counts', async () => {
-  await invoke('dismissRisk', 'one', { riskId: risk.id, accountId: 'two' });
+it('falls back to the sample snapshot when no live snapshots exist', async () => {
+  const result = await loadSnapshot('one');
+  expect(result).toEqual({ ...(sampleSnapshot as RiskSnapshot), source: 'sample' });
+});
 
-  const snapshot = await loadSnapshot('one');
-  expect(snapshot.risks.map(({ id }) => id)).not.toContain(risk.id);
-  expect(snapshot.summary.total).toBe(6);
-  expect(snapshot.summary.bySeverity.high).toBe(2);
-  expect(snapshot.summary.byCategory.deployment_drift).toBe(0);
-  expect(await loadSnapshot('two')).toEqual(sampleSnapshot);
+it('reads live RiskSnapshot from storage for the Jira project context and supports personal dismiss/acknowledge', async () => {
+  const liveSnapshot: RiskSnapshot = {
+    ...(sampleSnapshot as RiskSnapshot),
+    projectKey: 'MOBL',
+    computedAt: '2026-12-06T20:38:15.991Z',
+  };
+  seedLiveSnapshot(liveSnapshot);
+
+  const initial = await loadSnapshot('one', 'MOBL');
+  expect(initial.source).toBe('live');
+  expect(initial.projectKey).toBe('MOBL');
+  expect(initial.risks).toHaveLength(7);
+
+  await invoke('dismissRisk', 'one', { riskId: sampleRisk.id, accountId: 'two' }, 'MOBL');
+
+  const afterDismiss = await loadSnapshot('one', 'MOBL');
+  expect(afterDismiss.risks.map(({ id }) => id)).not.toContain(sampleRisk.id);
+  expect(afterDismiss.summary.total).toBe(6);
+  expect(afterDismiss.summary.bySeverity.high).toBe(2);
+  expect(afterDismiss.summary.byCategory.deployment_drift).toBe(0);
+  expect((await loadSnapshot('two', 'MOBL')).risks).toHaveLength(7);
 });
 
 it('persists acknowledgment for the signed-in user and lets dismissal take precedence', async () => {
-  await invoke('acknowledgeRisk', 'one', { riskId: risk.id });
+  await invoke('acknowledgeRisk', 'one', { riskId: sampleRisk.id });
 
   expect((await loadSnapshot('one')).risks[0].status).toBe('acknowledged');
   expect((await loadSnapshot('two')).risks[0].status).toBe('open');
 
-  await invoke('dismissRisk', 'one', { riskId: risk.id });
-  expect((await loadSnapshot('one')).risks.map(({ id }) => id)).not.toContain(risk.id);
+  await invoke('dismissRisk', 'one', { riskId: sampleRisk.id });
+  expect((await loadSnapshot('one')).risks.map(({ id }) => id)).not.toContain(sampleRisk.id);
+});
+
+it('syncs a project on demand via syncProjectSnapshot and persists live results', async () => {
+  jiraMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+    if (url.includes('/serverInfo')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ baseUrl: 'https://one-atlas-glbw.atlassian.net' }),
+      };
+    }
+    if (url.includes('/search/jql')) {
+      const parsed = init?.body ? (JSON.parse(init.body) as { jql?: string }) : {};
+      if (parsed.jql?.includes('issuetype = Epic')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({
+            issues: [
+              {
+                key: 'PLAT-1',
+                fields: {
+                  summary: 'Epic 1',
+                  status: { name: 'In Progress' },
+                  assignee: { accountId: 'u1', displayName: 'Mitch' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [],
+                },
+              },
+              {
+                key: 'PLAT-2',
+                fields: {
+                  summary: 'Epic 2',
+                  status: { name: 'In Progress' },
+                  assignee: { accountId: 'u1', displayName: 'Mitch' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ issues: [] }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => [] };
+  });
+  confluenceMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ results: [] }),
+  });
+
+  const synced = (await invoke('syncProjectSnapshot', 'one', undefined, 'PLAT')) as DashboardSnapshot;
+  expect(synced.source).toBe('live');
+  expect(synced.projectKey).toBe('PLAT');
+  expect(synced.risks.some((r) => r.category === 'single_point_of_failure')).toBe(true);
 });
 
 it('rejects unknown risks and calls without an authenticated account', async () => {
   await expect(invoke('dismissRisk', 'one', { riskId: 'missing' })).rejects.toThrow('Risk not found');
   await expect(invoke('acknowledgeRisk', 'one', {})).rejects.toThrow('Only open risks');
-  await expect(invoke('dismissRisk', undefined, { riskId: risk.id })).rejects.toThrow('Sign in');
-  expect(records.size).toBe(0);
+  await expect(invoke('dismissRisk', undefined, { riskId: sampleRisk.id })).rejects.toThrow('Sign in');
+  expect(getEntityMap('user-dismissals').size).toBe(0);
+  expect(kvRecords.size).toBe(0);
 });
 
 it('keeps a recomputed risk hidden for the user who dismissed its stable ID', async () => {

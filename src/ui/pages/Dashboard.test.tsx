@@ -145,14 +145,42 @@ it('acknowledges a risk and makes it available through the acknowledged filter',
 it('can retry a failed load and shows the empty state for an empty snapshot', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   invoke.mockRejectedValueOnce(new Error('Storage unavailable'))
-    .mockResolvedValueOnce({ ...snapshot, risks: [] });
+    .mockResolvedValueOnce({ ...snapshot, source: 'live', risks: [] });
 
   try {
     render(<Dashboard />);
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('No risks found.');
+    expect(screen.getByText('Live data')).toBeDefined();
   } finally {
     log.mockRestore();
   }
+});
+
+it('filters via clickable severity summary chips and syncs live data via Sync now', async () => {
+  const syncedSnapshot = {
+    ...snapshot,
+    projectKey: 'MOBL',
+    source: 'live',
+    risks: [snapshot.risks[0]],
+  };
+  invoke.mockImplementation((key) => {
+    if (key === 'syncProjectSnapshot') return Promise.resolve(syncedSnapshot);
+    return Promise.resolve({ ...snapshot, source: 'sample' });
+  });
+
+  render(<Dashboard />);
+  await screen.findByText('Showing 7 of 7 risks');
+  expect(screen.getByText('Sample data')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Critical: 1' }));
+  expect(screen.getByText('Showing 1 of 7 risks')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Critical: 1' }));
+  expect(screen.getByText('Showing 7 of 7 risks')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+  await screen.findByText('Live data');
+  expect(invoke).toHaveBeenCalledWith('syncProjectSnapshot');
+  expect(screen.getByText('Showing 1 of 1 risks')).toBeDefined();
 });

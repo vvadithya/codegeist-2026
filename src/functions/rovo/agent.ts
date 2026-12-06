@@ -1,4 +1,5 @@
-import { compareRisks, demoSnapshot, getDemoSnapshot } from '../../risk/demoSnapshot';
+import { compareRisks, demoSnapshot } from '../../risk/demoSnapshot';
+import { listLiveProjectKeys, resolveLiveOrSampleSnapshot } from '../../storage/liveSnapshots';
 import type { RiskCategory, RiskSeverity } from '../../types';
 
 export interface RovoAgentRequest {
@@ -12,14 +13,6 @@ export interface RovoAgentResponse {
   citations?: Array<{ title: string; url: string }>;
 }
 
-const help = [
-  'Risk Radar can answer questions about the PLATFORM sample snapshot.',
-  '',
-  '- “What’s at risk in PLATFORM?” lists the five highest-priority risks.',
-  '- “Show critical risks” or “Any deployment drift?” filters by severity or category.',
-  '- “Explain RISK-001” shows one risk and its source evidence.',
-].join('\n');
-
 const categories: Array<[RegExp, RiskCategory]> = [
   [/\borphaned dependenc/, 'orphaned_dependency'],
   [/\bstale specs?\b/, 'stale_spec'],
@@ -31,41 +24,72 @@ const categories: Array<[RegExp, RiskCategory]> = [
   [/\buntested integrations?\b/, 'untested_integration'],
 ];
 
+async function buildHelpText(): Promise<string> {
+  const liveKeys = await listLiveProjectKeys();
+  const exampleProject = liveKeys[0] || demoSnapshot.projectKey;
+  const sourceNote =
+    liveKeys.length > 0
+      ? `Risk Radar is connected to live snapshots for: ${liveKeys.join(', ')}.`
+      : 'Risk Radar can answer questions about the PLATFORM sample snapshot.';
+
+  return [
+    sourceNote,
+    '',
+    `- “What’s at risk in ${exampleProject}?” lists the five highest-priority risks.`,
+    '- “Show critical risks” or “Any deployment drift?” filters by severity or category.',
+    '- “Explain RISK-001” shows one risk and its source evidence.',
+  ].join('\n');
+}
+
 export async function handler(request: RovoAgentRequest): Promise<RovoAgentResponse> {
   const query = typeof request?.query === 'string' ? request.query.trim() : '';
-  if (!query || /^(?:help|what can you do|can you help)[?!.]*$/i.test(query)) return { text: help };
-
-  const mentionedProject = query.match(/\b(?:in|for)\s+(?:project\s+)?(PLAT(?:FORM)?)\b/i)?.[1]
-    ?? query.match(/\b(?:in|for|project)\s+([A-Z][A-Z0-9_]+)\b/)?.[1];
-  const suppliedProject = typeof request.projectKey === 'string' ? request.projectKey.trim() : '';
-  const projectKey = suppliedProject || mentionedProject || request.context?.projectKey || demoSnapshot.projectKey;
-  const snapshot = getDemoSnapshot(projectKey);
-  if (!snapshot) {
-    return { text: `No sample risk data is available for ${projectKey}. Try PLATFORM.` };
+  if (!query || /^(?:help|what can you do|can you help)[?!.]*$/i.test(query)) {
+    return { text: await buildHelpText() };
   }
+
+  const mentionedProject =
+    query.match(/\b(?:in|for)\s+(?:project\s+)?(PLAT(?:FORM)?)\b/i)?.[1] ??
+    query.match(/\b(?:in|for|project)\s+([A-Z][A-Z0-9_]+)\b/)?.[1];
+  const suppliedProject = typeof request.projectKey === 'string' ? request.projectKey.trim() : '';
+  const requestedProject = suppliedProject || mentionedProject || request.context?.projectKey || '';
+
+  const resolved = await resolveLiveOrSampleSnapshot(requestedProject || undefined, {
+    allowSampleFallback: true,
+  });
+
+  if (!resolved) {
+    const liveKeys = await listLiveProjectKeys();
+    const availableHint = liveKeys.length > 0 ? `Available live projects: ${liveKeys.join(', ')}.` : 'Try PLATFORM.';
+    return { text: `No risk data is available for ${requestedProject}. ${availableHint}` };
+  }
+
+  const { snapshot, source } = resolved;
+  const sourceLabel = source === 'live' ? 'Live data' : 'Sample data';
 
   const riskId = query.match(/\brisk-[\w{}:.-]*[\w{}]/i)?.[0]?.toLowerCase();
   const filterText = query.toLowerCase().replace(/_/g, ' ');
   const severity = filterText.match(/\b(critical(?!\s+path)|high|medium|low|info)\b/)?.[1] as RiskSeverity | undefined;
   const category = categories.find(([pattern]) => pattern.test(filterText))?.[1];
   const risks = snapshot.risks
-    .filter((risk) => riskId
-      ? risk.id.toLowerCase() === riskId
-      : (!severity || risk.severity === severity) && (!category || risk.category === category))
+    .filter((risk) =>
+      riskId
+        ? risk.id.toLowerCase() === riskId
+        : (!severity || risk.severity === severity) && (!category || risk.category === category),
+    )
     .sort(compareRisks)
     .slice(0, 5);
 
   if (risks.length === 0) {
     return {
       text: riskId
-        ? `Risk ${riskId} was not found in the ${snapshot.projectKey} sample snapshot.`
-        : `No matching risks in the ${snapshot.projectKey} sample snapshot.`,
+        ? `Risk ${riskId} was not found in the ${snapshot.projectKey} ${source} snapshot.`
+        : `No matching risks in the ${snapshot.projectKey} ${source} snapshot.`,
     };
   }
 
   const lines = [
     `**${riskId ? 'Risk details' : 'Top risks'} in ${snapshot.projectKey}**`,
-    `Sample data · Snapshot computed ${snapshot.computedAt}`,
+    `${sourceLabel} · Snapshot computed ${snapshot.computedAt}`,
   ];
   for (const risk of risks) {
     lines.push('', `**${risk.id.toUpperCase()} · ${risk.title}**`, risk.description);

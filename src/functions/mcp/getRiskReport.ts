@@ -1,13 +1,24 @@
 import { z } from 'zod';
-import { compareRisks, getDemoSnapshot } from '../../risk/demoSnapshot';
+import { compareRisks } from '../../risk/demoSnapshot';
+import {
+  listLiveProjectKeys,
+  resolveLiveOrSampleSnapshot,
+  type SnapshotSource,
+} from '../../storage/liveSnapshots';
 import type { Risk, RiskEvidence, RiskSnapshot } from '../../types';
 
 const inputs = z.object({
   projectKey: z.string().trim().min(1),
   severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
   category: z.enum([
-    'orphaned_dependency', 'stale_spec', 'deployment_drift', 'missing_runbook',
-    'single_point_of_failure', 'blocked_critical_path', 'scope_creep', 'untested_integration',
+    'orphaned_dependency',
+    'stale_spec',
+    'deployment_drift',
+    'missing_runbook',
+    'single_point_of_failure',
+    'blocked_critical_path',
+    'scope_creep',
+    'untested_integration',
   ]).optional(),
   timeframe: z.string().regex(/^P[1-9]\d{0,5}D$/i, 'Use an ISO day duration such as P30D.').optional(),
   limit: z.number().int().min(1).max(200).default(50),
@@ -16,26 +27,33 @@ const inputs = z.object({
 export type MCPGetRiskReportParams = z.input<typeof inputs>;
 
 export interface MCPToolResult extends Omit<RiskSnapshot, 'risks'> {
+  source: SnapshotSource;
   risks: Array<
-    Pick<Risk, 'id' | 'title' | 'category' | 'severity' | 'confidence' | 'affectedEpics' | 'affectedProjects' | 'status'>
-    & { evidence: Pick<RiskEvidence, 'type' | 'id' | 'title' | 'url'>[] }
+    Pick<
+      Risk,
+      'id' | 'title' | 'category' | 'severity' | 'confidence' | 'affectedEpics' | 'affectedProjects' | 'status'
+    > & { evidence: Pick<RiskEvidence, 'type' | 'id' | 'title' | 'url'>[] }
   >;
 }
 
 export async function handler(params: MCPGetRiskReportParams): Promise<MCPToolResult> {
   const { projectKey, severity, category, timeframe, limit } = inputs.parse(params);
-  const snapshot = getDemoSnapshot(projectKey);
+  const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
 
-  if (!snapshot) {
-    throw new Error(`INVALID_PROJECT: No sample risk data for ${projectKey}. Try PLATFORM.`);
+  if (!resolved) {
+    const liveKeys = await listLiveProjectKeys();
+    const hint = liveKeys.length > 0 ? `Available live projects: ${liveKeys.join(', ')}.` : 'Try PLATFORM.';
+    throw new Error(`INVALID_PROJECT: No risk data for ${projectKey}. ${hint}`);
   }
 
+  const { snapshot, source } = resolved;
   const cutoff = timeframe ? Date.now() - Number(timeframe.slice(1, -1)) * 86_400_000 : -Infinity;
   const risks = snapshot.risks
-    .filter((risk) =>
-      (!severity || risk.severity === severity) &&
-      (!category || risk.category === category) &&
-      Date.parse(risk.createdAt) >= cutoff,
+    .filter(
+      (risk) =>
+        (!severity || risk.severity === severity) &&
+        (!category || risk.category === category) &&
+        Date.parse(risk.createdAt) >= cutoff,
     )
     .sort(compareRisks)
     .slice(0, limit)
@@ -51,5 +69,11 @@ export async function handler(params: MCPGetRiskReportParams): Promise<MCPToolRe
       status: risk.status,
     }));
 
-  return { projectKey: snapshot.projectKey, computedAt: snapshot.computedAt, summary: snapshot.summary, risks };
+  return {
+    projectKey: snapshot.projectKey,
+    computedAt: snapshot.computedAt,
+    source,
+    summary: snapshot.summary,
+    risks,
+  };
 }

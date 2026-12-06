@@ -73,6 +73,14 @@ Each entry: `## YYYY-MM-DD — Track X — [Status|Blocker|Decision|Handoff|Cont
 - `manifest.yml` updated with `risk-snapshots` entity (`by-project` index `ACTIVE`), `avi:jira:updated:issue`, `avi:confluence:updated:page`, `scheduledTrigger` (`interval: day`), `webtrigger` (`sync-risk-radar`), and Jira/Confluence read scopes.
 - `forge lint --environment staging` passes with `0` errors.
 
+## 2026-12-07 — Track B — Handoff
+**Dashboard, Rovo Agent & MCP Switched to Live Storage (CP2/CP3 Complete)**
+- Created shared `src/storage/liveSnapshots.ts` (`resolveLiveOrSampleSnapshot`, `listLiveProjectKeys`) consumed identically by Dashboard, Rovo, and MCP.
+- Switched `src/resolvers/dashboardResolver.ts` to read `risk-snapshots` keyed by Jira `context.extension.project.key`, added `syncProjectSnapshot` for on-demand live sync, and kept personal dismiss/acknowledge (`user-dismissals`) viewer-scoped.
+- Switched `src/functions/rovo/agent.ts` and `src/functions/mcp/getRiskReport.ts` to live snapshot reads with clean sample fallback and live/sample source labeling.
+- Polished `src/ui/pages/Dashboard.tsx`, `useRiskSnapshot.ts`, `RiskCard.tsx`, and `RiskList.tsx`: `Live data` / `Sample data` badge, clickable severity summary chips, `Sync now` button, and `React.memo` list/card optimization.
+- Updated `manifest.yml` Rovo/MCP prompts/starters and `docs/submission/demo-writeup.md`.
+
 ---
 
 ## Template for Future Entries

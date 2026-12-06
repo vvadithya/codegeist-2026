@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Box, Button, Heading, Inline, Link, Stack, Text, xcss } from '@forge/react';
 import type { Risk } from '../../types';
 import { SeverityBadge } from './SeverityBadge';
@@ -17,7 +17,12 @@ interface RiskCardProps {
   isAcknowledging: boolean;
 }
 
-export function RiskCard({ risk, onDismiss, onAcknowledge, isAcknowledging }: RiskCardProps) {
+export const RiskCard = memo(function RiskCard({
+  risk,
+  onDismiss,
+  onAcknowledge,
+  isAcknowledging,
+}: RiskCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -59,4 +64,4 @@ export function RiskCard({ risk, onDismiss, onAcknowledge, isAcknowledging }: Ri
       </Stack>
     </Box>
   );
-}
+});
