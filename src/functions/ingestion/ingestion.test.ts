@@ -6,7 +6,7 @@ import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import { handler as bitbucketHandler } from './bitbucketDeployment';
 import { handler as confluenceHandler } from './confluencePageUpdated';
 import { handler as jiraHandler } from './jiraIssueUpdated';
-import { fetchBitbucketDeployments, fetchJiraProjectData, syncProject } from './scheduledFetch';
+import { discoverJiraProjects, fetchBitbucketDeployments, fetchJiraProjectData, syncProject } from './scheduledFetch';
 import { cacheKeyFor, isEventProcessed, markEventProcessed } from './shared';
 
 const { kvRecords, entityRecords, jiraMock, confluenceMock } = vi.hoisted(() => ({
@@ -14,6 +14,34 @@ const { kvRecords, entityRecords, jiraMock, confluenceMock } = vi.hoisted(() => 
   entityRecords: new Map<string, Map<string, unknown>>(),
   jiraMock: vi.fn(),
   confluenceMock: vi.fn(),
+}));
+
+vi.mock('@forge/kvs', () => ({
+  kvs: {
+    get: async (key: string) => kvRecords.get(key),
+    set: async (key: string, value: unknown) => {
+      kvRecords.set(key, value);
+    },
+    delete: async (key: string) => {
+      kvRecords.delete(key);
+    },
+    entity: (name: string) => {
+      let map = entityRecords.get(name);
+      if (!map) {
+        map = new Map<string, unknown>();
+        entityRecords.set(name, map);
+      }
+      return {
+        get: async (key: string) => map!.get(key),
+        set: async (key: string, value: unknown) => {
+          map!.set(key, value);
+        },
+        delete: async (key: string) => {
+          map!.delete(key);
+        },
+      };
+    },
+  },
 }));
 
 vi.mock('@forge/api', () => {
@@ -28,31 +56,6 @@ vi.mock('@forge/api', () => {
     default: apiObj,
     route: (strings: TemplateStringsArray, ...values: unknown[]) =>
       strings.reduce((acc, str, idx) => acc + str + (values[idx] ?? ''), ''),
-    storage: {
-      get: async (key: string) => kvRecords.get(key),
-      set: async (key: string, value: unknown) => {
-        kvRecords.set(key, value);
-      },
-      delete: async (key: string) => {
-        kvRecords.delete(key);
-      },
-      entity: (name: string) => {
-        let map = entityRecords.get(name);
-        if (!map) {
-          map = new Map<string, unknown>();
-          entityRecords.set(name, map);
-        }
-        return {
-          get: async (key: string) => map!.get(key),
-          set: async (key: string, value: unknown) => {
-            map!.set(key, value);
-          },
-          delete: async (key: string) => {
-            map!.delete(key);
-          },
-        };
-      },
-    },
   };
 });
 
@@ -302,5 +305,104 @@ describe('live syncProject and recomputeProject', () => {
       if (prevToken === undefined) delete process.env.BITBUCKET_ACCESS_TOKEN;
       else process.env.BITBUCKET_ACCESS_TOKEN = prevToken;
     }
+  });
+
+  it('discovers Jira projects, hydrates multi-hop blocking links, and computes live R07 scope-creep telemetry', async () => {
+    const nowIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 25 * 24 * 60 * 60 * 1000).toISOString();
+
+    jiraMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+      if (url.includes('/project/search')) {
+        return jsonResponse({
+          values: [
+            { key: 'MOBL', archived: false },
+            { key: 'OLD', archived: true },
+          ],
+        });
+      }
+      if (url.includes('/search/jql')) {
+        const parsed = init?.body ? (JSON.parse(init.body) as { jql?: string }) : {};
+        const jql = parsed.jql || '';
+        if (jql.includes('issuetype = Epic')) {
+          return jsonResponse({
+            issues: [
+              {
+                id: '100',
+                key: 'PLAT-1',
+                fields: {
+                  summary: 'Gateway Epic',
+                  status: { name: 'In Progress' },
+                  updated: nowIso,
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [
+                    { type: { name: 'Depends', outward: 'depends on' }, outwardIssue: { key: 'MOBL-1' } },
+                  ],
+                },
+              },
+            ],
+          });
+        }
+        if (jql.includes('key in (MOBL-1)')) {
+          return jsonResponse({
+            issues: [
+              {
+                id: '200',
+                key: 'MOBL-1',
+                fields: {
+                  summary: 'Mobile Hop 1',
+                  status: { name: 'In Progress' },
+                  updated: nowIso,
+                  issuelinks: [
+                    { type: { name: 'Depends', outward: 'depends on' }, outwardIssue: { key: 'SECOPS-1' } },
+                  ],
+                },
+              },
+            ],
+          });
+        }
+        if (jql.includes('key in (SECOPS-1)')) {
+          return jsonResponse({
+            issues: [
+              {
+                id: '300',
+                key: 'SECOPS-1',
+                fields: {
+                  summary: 'Security Hop 2',
+                  status: { name: 'To Do' },
+                  updated: nowIso,
+                  issuelinks: [],
+                },
+              },
+            ],
+          });
+        }
+        if (jql.includes('parent in')) {
+          return jsonResponse({
+            issues: [
+              { key: 'PLAT-10', fields: { parent: { key: 'PLAT-1' }, created: oldIso, assignee: { accountId: 'u1' } } },
+              { key: 'PLAT-11', fields: { parent: { key: 'PLAT-1' }, created: nowIso, assignee: { accountId: 'u1' } } },
+              { key: 'PLAT-12', fields: { parent: { key: 'PLAT-1' }, created: nowIso, assignee: { accountId: 'u1' } } },
+            ],
+          });
+        }
+        return jsonResponse({ issues: [] });
+      }
+      if (url.includes('/remotelink')) return jsonResponse([]);
+      return jsonResponse({}, 404);
+    });
+
+    const discovered = await discoverJiraProjects();
+    expect(discovered[0]).toBe('MOBL');
+    expect(discovered).not.toContain('OLD');
+
+    const jiraData = await fetchJiraProjectData('PLAT', 'https://one-atlas-glbw.atlassian.net');
+    expect(jiraData.available).toBe(true);
+    expect(jiraData.data.epics.map((e) => e.key)).toEqual(
+      expect.arrayContaining(['PLAT-1', 'MOBL-1', 'SECOPS-1']),
+    );
+    const platEpic = jiraData.data.epics.find((e) => e.key === 'PLAT-1');
+    expect(platEpic?.customFields.baselineIssueCount).toBe(1);
+    expect(platEpic?.customFields.recentIssueCount).toBe(3);
+    expect(platEpic?.customFields.addedAssignees).toBe(0);
   });
 });

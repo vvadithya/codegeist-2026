@@ -2,14 +2,28 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import fixture from '../../../fixtures/expected-risks.json';
 import type { RiskSnapshot } from '../../types';
 import { handler as getRiskReport } from '../mcp/getRiskReport';
+import { handler as listMonitoredProjects } from '../mcp/listMonitoredProjects';
 import { handler as askRiskRadar } from './agent';
+import { handler as analyzeBlastRadiusAction } from './blastRadius';
+import { handler as createMitigationTask } from './createMitigationTask';
+import { handler as getReleaseReadiness } from './releaseReadiness';
 
-const { snapshotMap } = vi.hoisted(() => ({
+const { kvRecords, snapshotMap, userJiraMock, appJiraMock } = vi.hoisted(() => ({
+  kvRecords: new Map<string, unknown>(),
   snapshotMap: new Map<string, RiskSnapshot>(),
+  userJiraMock: vi.fn(),
+  appJiraMock: vi.fn(),
 }));
 
-vi.mock('@forge/api', () => ({
-  storage: {
+vi.mock('@forge/kvs', () => ({
+  kvs: {
+    get: async (key: string) => kvRecords.get(key),
+    set: async (key: string, value: unknown) => {
+      kvRecords.set(key, value);
+    },
+    delete: async (key: string) => {
+      kvRecords.delete(key);
+    },
     entity: () => ({
       get: async (key: string) => snapshotMap.get(key),
       set: async (key: string, value: RiskSnapshot) => {
@@ -34,10 +48,22 @@ vi.mock('@forge/api', () => ({
   },
 }));
 
+vi.mock('@forge/api', () => ({
+  default: {
+    asUser: () => ({ requestJira: userJiraMock }),
+    asApp: () => ({ requestJira: appJiraMock }),
+  },
+  route: (strings: TemplateStringsArray, ...values: unknown[]) =>
+    strings.reduce((acc, str, idx) => acc + str + (values[idx] ?? ''), ''),
+}));
+
 const deploymentRisk = fixture.risks[0];
 
 beforeEach(() => {
+  kvRecords.clear();
   snapshotMap.clear();
+  userJiraMock.mockReset();
+  appJiraMock.mockReset();
 });
 
 it('answers help without needing a project or returning risks', async () => {
@@ -119,6 +145,7 @@ it('reads live RiskSnapshot from storage consistently across Rovo and MCP', asyn
         blocked_critical_path: 0,
         scope_creep: 0,
         untested_integration: 0,
+        team_ownership_gap: 0,
       },
       trend: 'stable',
     },
@@ -179,4 +206,104 @@ it('rejects invalid MCP inputs and tells both clients when a project is unavaila
   await expect(getRiskReport({ projectKey: 'MOBILE' })).rejects.toThrow('INVALID_PROJECT');
   const rovo = await askRiskRadar({ query: 'Show critical risks in PLATFORM', projectKey: 'MOBILE' });
   expect(rovo.text).toContain('No risk data is available for MOBILE');
+});
+
+it('serves get_release_readiness, analyze_blast_radius, list_monitored_projects, and create_mitigation_task', async () => {
+  const readiness = await getReleaseReadiness({ projectKey: 'PLATFORM' });
+  expect(readiness.readiness.verdict).toBe('HOLD');
+  expect(readiness.readiness.score).toBe(34);
+  expect(readiness.topBlockers.length).toBeGreaterThan(0);
+
+  const blast = await analyzeBlastRadiusAction({ issueKey: 'PLAT-123' });
+  expect(blast.directDependents).toEqual(['MOB-201', 'MOB-203']);
+  expect(blast.affectedProjects).toEqual(['PLAT', 'MOB', 'INFRA']);
+
+  const projects = await listMonitoredProjects();
+  expect(projects.projects).toHaveLength(1);
+  expect(projects.projects[0].verdict).toBe('HOLD');
+
+  const portfolio = await askRiskRadar({ query: 'Show risks across all projects' });
+  expect(portfolio.text).toContain('Portfolio Release Readiness');
+
+  appJiraMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ baseUrl: 'https://one-atlas-glbw.atlassian.net' }),
+  });
+  userJiraMock.mockImplementation(async (url: string) => {
+    if (url.includes('/rest/api/3/issueLink')) {
+      return { ok: true, status: 201, headers: { get: () => null }, text: async () => '' };
+    }
+    return {
+      ok: true,
+      status: 201,
+      headers: { get: () => null },
+      json: async () => ({ key: 'PLAT-999' }),
+    };
+  });
+
+  const created = await createMitigationTask({ riskId: 'risk-001', projectKey: 'PLAT' });
+  expect(created.ok).toBe(true);
+  expect(created.issueKey).toBe('PLAT-999');
+  expect(created.linkedEpic).toBe('PLAT-123');
+  expect(created.issueUrl).toBe('https://one-atlas-glbw.atlassian.net/browse/PLAT-999');
+});
+
+it('validates inputs and propagates clean errors across createMitigationTask, analyzeBlastRadius, and getReleaseReadiness', async () => {
+  await expect(createMitigationTask({ riskId: 'risk-nonexistent', projectKey: 'PLAT' })).rejects.toThrow(
+    'RISK_NOT_FOUND',
+  );
+  await expect(analyzeBlastRadiusAction({ issueKey: 'not-an-issue' })).rejects.toThrow('INVALID_ISSUE_KEY');
+  await expect(getReleaseReadiness({ projectKey: 'UNKNOWN' })).rejects.toThrow('INVALID_PROJECT');
+
+  userJiraMock.mockResolvedValue({
+    ok: false,
+    status: 403,
+    headers: { get: () => null },
+    text: async () => 'Forbidden',
+  });
+  await expect(createMitigationTask({ riskId: 'risk-001', projectKey: 'PLAT' })).rejects.toThrow(
+    'JIRA_CREATE_FAILED: HTTP 403',
+  );
+});
+
+it('filters team_ownership_gap in Rovo and aggregates multi-project live portfolio readiness', async () => {
+  snapshotMap.set('PLAT', {
+    ...(fixture as RiskSnapshot),
+    projectKey: 'PLAT',
+    readiness: { score: 62, verdict: 'CAUTION', blockingCount: 1, deltaFromPrevious: 0, topReasons: [] },
+    risks: [
+      {
+        id: 'risk-team-ownership-unowned-PLAT',
+        projectKey: 'PLAT',
+        title: 'Team ownership gap: PLAT has no owning Atlassian Team',
+        description: 'Missing team mapping in Teamwork Graph.',
+        category: 'team_ownership_gap',
+        severity: 'medium',
+        confidence: 78,
+        evidence: [],
+        affectedEpics: ['PLAT-1'],
+        affectedProjects: ['PLAT'],
+        status: 'open',
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T00:00:00Z',
+      },
+    ],
+  });
+  snapshotMap.set('MOBL', {
+    ...(fixture as RiskSnapshot),
+    projectKey: 'MOBL',
+    readiness: { score: 92, verdict: 'SHIP', blockingCount: 0, deltaFromPrevious: 4, topReasons: [] },
+    risks: [],
+    summary: { ...(fixture as RiskSnapshot).summary, total: 0 },
+  });
+
+  const ownership = await askRiskRadar({ query: 'Show team ownership risks in PLAT' });
+  expect(ownership.text).toContain('RISK-TEAM-OWNERSHIP-UNOWNED-PLAT');
+
+  const portfolio = await askRiskRadar({ query: 'Show portfolio readiness across all projects' });
+  expect(portfolio.text).toContain('Portfolio Release Readiness (Live data)');
+  expect(portfolio.text).toContain('**PLAT**: CAUTION (62/100)');
+  expect(portfolio.text).toContain('**MOBL**: SHIP (92/100)');
 });

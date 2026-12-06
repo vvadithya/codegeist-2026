@@ -8,9 +8,59 @@ export type RiskCategory =
   | 'single_point_of_failure'
   | 'blocked_critical_path'
   | 'scope_creep'
-  | 'untested_integration';
+  | 'untested_integration'
+  | 'team_ownership_gap';
 
 export type RiskStatus = 'open' | 'acknowledged' | 'mitigating' | 'resolved' | 'dismissed';
+
+export type ReleaseVerdict = 'SHIP' | 'CAUTION' | 'HOLD';
+
+export interface ReleaseReadiness {
+  score: number;
+  verdict: ReleaseVerdict;
+  blockingCount: number;
+  deltaFromPrevious: number | null;
+  topReasons: string[];
+}
+
+export interface ReadinessHistoryPoint {
+  computedAt: string;
+  readinessScore: number;
+  verdict: ReleaseVerdict;
+  total: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+}
+
+export interface TeamworkGraphTeam {
+  teamId: string;
+  displayName: string;
+  spaceKeys?: string[];
+}
+
+export interface TeamworkGraphSummary {
+  available: boolean;
+  queriedAt?: string;
+  teams: TeamworkGraphTeam[];
+  linkedPullRequestsCount: number;
+  linkedDeploymentsCount: number;
+  pageOwnersResolved: number;
+}
+
+export interface BlastRadiusResult {
+  rootKey: string;
+  rootSummary?: string;
+  projectKey: string;
+  directDependents: string[];
+  transitiveDependents: string[];
+  affectedProjects: string[];
+  affectedTeams: string[];
+  relatedRiskIds: string[];
+  maxDepth: number;
+  impactLevel: 'critical' | 'high' | 'medium' | 'low';
+}
 
 export interface RiskEvidence {
   type: 'jira_issue' | 'confluence_page' | 'bitbucket_deployment' | 'graph_edge' | 'webhook_event';
@@ -53,6 +103,8 @@ export interface RiskSnapshot {
   computedAt: string;
   risks: Risk[];
   summary: RiskSummary;
+  readiness?: ReleaseReadiness;
+  teamworkGraph?: TeamworkGraphSummary;
 }
 
 export interface UserDismissal {

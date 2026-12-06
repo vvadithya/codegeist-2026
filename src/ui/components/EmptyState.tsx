@@ -1,9 +1,21 @@
-import { Text } from '@forge/react';
+import { Button, Stack, Text } from '@forge/react';
 
-export function EmptyState({ hasRisks }: { hasRisks: boolean }) {
+interface EmptyStateProps {
+  hasRisks: boolean;
+  onPreviewDemo?: () => void;
+}
+
+export function EmptyState({ hasRisks, onPreviewDemo }: EmptyStateProps) {
   return (
-    <Text>
-      {hasRisks ? 'No risks match these filters. Clear a filter to see more.' : 'No risks found.'}
-    </Text>
+    <Stack space="space.150" alignInline="start">
+      <Text>
+        {hasRisks ? 'No risks match these filters. Clear a filter to see more.' : 'No risks found.'}
+      </Text>
+      {!hasRisks && onPreviewDemo && (
+        <Button appearance="subtle" onClick={onPreviewDemo}>
+          Preview Demo Scenario
+        </Button>
+      )}
+    </Stack>
   );
 }

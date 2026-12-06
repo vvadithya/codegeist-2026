@@ -19,25 +19,85 @@ vi.mock('@forge/react', () => {
     Button: ({ children, onClick, isDisabled }: Children & {
       onClick: () => void; isDisabled?: boolean;
     }) => <button onClick={onClick} disabled={isDisabled}>{children}</button>,
+    DonutChart: ({ title }: { title?: string }) => <div data-testid="donut-chart">{title}</div>,
+    DynamicTable: ({ caption, rows = [] }: { caption?: string; rows?: Array<{ key?: string }> }) => (
+      <div data-testid="dynamic-table">{caption} ({rows.length})</div>
+    ),
     Heading: ({ children }: Children) => <h3>{children}</h3>,
+    HorizontalBarChart: ({ title }: { title?: string }) => <div data-testid="hbar-chart">{title}</div>,
     Inline: ({ children }: Children) => <div>{children}</div>,
     Label: ({ children, labelFor }: Children & { labelFor: string }) => <label htmlFor={labelFor}>{children}</label>,
+    LineChart: ({ title }: { title?: string }) => <div data-testid="line-chart">{title}</div>,
     Link: ({ children, href }: Children & { href: string }) => <a href={href}>{children}</a>,
     Lozenge: ({ children }: Children) => <span>{children}</span>,
-    SectionMessage: ({ children, title }: Children & { title: string }) => <div role="alert">{title}{children}</div>,
-    Select: ({ inputId, options, value, onChange }: {
-      inputId: string; options: Option[]; value: Option[]; onChange: (options: Option[]) => void;
-    }) => (
-      <select id={inputId} multiple value={value.map((option) => option.value)} onChange={(event) => {
-        const selected = Array.from(event.currentTarget.selectedOptions, (option) => option.value);
-        onChange(options.filter((option) => selected.includes(option.value)));
-      }}>
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
+    Modal: ({ children }: Children) => <div role="dialog">{children}</div>,
+    ModalBody: ({ children }: Children) => <div>{children}</div>,
+    ModalFooter: ({ children }: Children) => <div>{children}</div>,
+    ModalHeader: ({ children }: Children) => <div>{children}</div>,
+    ModalTitle: ({ children }: Children) => <h4>{children}</h4>,
+    ModalTransition: ({ children }: Children) => <>{children}</>,
+    ProgressBar: ({ value, ariaLabel }: { value: number; ariaLabel?: string }) => (
+      <progress aria-label={ariaLabel} value={value} max={1} />
     ),
+    SectionMessage: ({ children, title }: Children & { title?: string }) => (
+      <div role="alert">{title}{children}</div>
+    ),
+    Select: ({ inputId, isMulti, options, value, onChange }: {
+      inputId: string; isMulti?: boolean; options: Option[]; value: Option[] | Option | undefined;
+      onChange: (options: unknown) => void;
+    }) => {
+      const selectedValues = Array.isArray(value)
+        ? value.map((o) => o.value)
+        : value ? [value.value] : [];
+      return (
+        <select
+          id={inputId}
+          multiple={isMulti}
+          value={isMulti ? selectedValues : (selectedValues[0] || '')}
+          onChange={(event) => {
+            if (isMulti) {
+              const selected = Array.from(event.currentTarget.selectedOptions, (option) => option.value);
+              onChange(options.filter((option) => selected.includes(option.value)));
+            } else {
+              const found = options.find((o) => o.value === event.currentTarget.value);
+              onChange(found ?? null);
+            }
+          }}
+        >
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      );
+    },
     Spinner: () => <span />,
     Stack: ({ children }: Children) => <div>{children}</div>,
+    Tab: ({ children }: Children) => <button role="tab">{children}</button>,
+    TabList: ({ children }: Children) => <div role="tablist">{children}</div>,
+    TabPanel: ({ children }: Children) => <div role="tabpanel">{children}</div>,
+    Tabs: ({ children, onChange }: Children & { onChange?: (index: number) => void }) => (
+      <div
+        onClick={(e) => {
+          const tab = (e.target as HTMLElement).closest('[role="tab"]');
+          if (!tab || !onChange) return;
+          const allTabs = Array.from(e.currentTarget.querySelectorAll('[role="tab"]'));
+          const idx = allTabs.indexOf(tab);
+          if (idx >= 0) onChange(idx);
+        }}
+      >
+        {children}
+      </div>
+    ),
+    Tag: ({ text }: { text: string }) => <span>{text}</span>,
+    TagGroup: ({ children }: Children) => <div>{children}</div>,
     Text: ({ children }: Children) => <p>{children}</p>,
+    TextArea: ({ id, value, onChange }: {
+      id?: string; value?: string; onChange?: (e: unknown) => void;
+    }) => <textarea id={id} value={value} onChange={(e) => onChange?.(e)} />,
+    Textfield: ({ id, value, placeholder, onChange }: {
+      id?: string; value?: string; placeholder?: string; onChange?: (e: unknown) => void;
+    }) => <input id={id} value={value} placeholder={placeholder} onChange={(e) => onChange?.(e)} />,
+    Toggle: ({ id, label, isChecked, onChange }: {
+      id?: string; label?: string; isChecked?: boolean; onChange?: () => void;
+    }) => <input id={id} type="checkbox" aria-label={label} checked={Boolean(isChecked)} onChange={() => onChange?.()} />,
     xcss: () => ({}),
   };
 });
@@ -183,4 +243,83 @@ it('filters via clickable severity summary chips and syncs live data via Sync no
   await screen.findByText('Live data');
   expect(invoke).toHaveBeenCalledWith('syncProjectSnapshot');
   expect(screen.getByText('Showing 1 of 1 risks')).toBeDefined();
+});
+
+it('renders Readiness Hero, charts, Blast Radius, remediation modals, search, Demo toggle, and Settings save', async () => {
+  invoke.mockImplementation((key) => {
+    if (key === 'getDashboardExtras') {
+      return Promise.resolve({
+        projectKey: 'PLATFORM',
+        history: [
+          { computedAt: '2026-12-01T00:00:00Z', readinessScore: 28, verdict: 'HOLD', total: 8, critical: 1, high: 3, medium: 4, low: 0 },
+          { computedAt: '2026-12-03T00:00:00Z', readinessScore: 34, verdict: 'HOLD', total: 7, critical: 1, high: 3, medium: 3, low: 0 },
+        ],
+        blastTargets: [
+          {
+            rootKey: 'PLAT-123',
+            rootSummary: 'Platform API v3 Rewrite',
+            projectKey: 'PLAT',
+            directDependents: ['MOB-201'],
+            transitiveDependents: ['MOB-201', 'MOB-203'],
+            affectedProjects: ['PLAT', 'MOB'],
+            affectedTeams: ['Platform Core'],
+            relatedRiskIds: ['risk-001'],
+            maxDepth: 1,
+            impactLevel: 'high',
+          },
+        ],
+        ruleConfigs: [{ ruleId: 'R01', enabled: false }],
+        mapping: { projectKey: 'PLATFORM', spaceKeys: ['PLAT', 'ARCH'] },
+        globalSettings: { defaultStaleDays: 30, defaultScopeCreepThreshold: 0.5, defaultCommitOwnershipThreshold: 0.8 },
+      });
+    }
+    if (key === 'getDemoScenarioSnapshot') {
+      return Promise.resolve({ ...snapshot, source: 'sample' });
+    }
+    if (key === 'createMitigationTask') {
+      return Promise.resolve({
+        ok: true,
+        issueKey: 'PLAT-888',
+        issueUrl: 'https://company.atlassian.net/browse/PLAT-888',
+        linkedEpic: 'PLAT-123',
+        riskId: risk.id,
+        summary: '[Risk Mitigation]',
+      });
+    }
+    if (key === 'saveProjectSettings') {
+      return Promise.resolve({ ok: true, snapshot: { ...snapshot, source: 'live' } });
+    }
+    return Promise.resolve({ ...snapshot, source: 'live' });
+  });
+
+  render(<Dashboard />);
+  await screen.findByText('Showing 7 of 7 risks');
+
+  expect(screen.getByText('Release Readiness: 34/100')).toBeDefined();
+
+  // Switch to Analytics & Trends tab -> triggers lazy getDashboardExtras load
+  fireEvent.click(screen.getByRole('tab', { name: 'Analytics & Trends' }));
+  await screen.findByTestId('line-chart');
+  expect(screen.getByTestId('donut-chart')).toBeDefined();
+  expect(screen.getByTestId('hbar-chart')).toBeDefined();
+  expect(screen.getByTestId('dynamic-table')).toBeDefined();
+
+  // Search filters risk list
+  fireEvent.change(screen.getByLabelText('Search risks'), { target: { value: 'v2.1' } });
+  expect(screen.getByText('Showing 1 of 7 risks')).toBeDefined();
+  fireEvent.change(screen.getByLabelText('Search risks'), { target: { value: '' } });
+
+  // Open Create Task modal and confirm
+  fireEvent.click(riskCard().getByRole('button', { name: 'Create Task' }));
+  expect(screen.getByRole('dialog')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Create Jira Task' }));
+  await screen.findByText(/Created mitigation task PLAT-888/);
+
+  // Demo toggle
+  fireEvent.click(screen.getByRole('button', { name: 'Demo Scenario' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('getDemoScenarioSnapshot'));
+
+  // Save Settings
+  fireEvent.click(screen.getByRole('button', { name: 'Save & Recompute' }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('saveProjectSettings', expect.objectContaining({ projectKey: 'PLATFORM', recompute: true })));
 });

@@ -13,6 +13,7 @@ import {
   detectScopeCreep,
   detectSinglePointOfFailure,
   detectStaleSpec,
+  detectTeamOwnershipGap,
   detectUntestedIntegration,
   versionsDiffer,
 } from './index';
@@ -288,6 +289,24 @@ describe('R06 blocked critical path', () => {
     expect(risks).toHaveLength(1);
     expect(risks[0].affectedEpics).toContain('PLAT-1');
     expect(risks[0].severity).toBe('critical');
+
+    const crossProjectChain = detectBlockedCriticalPath({
+      projectKey: 'PLAT',
+      epics: [
+        makeEpic({ key: 'PLAT-1' }),
+        makeEpic({ key: 'MOBL-1' }),
+        makeEpic({ key: 'SECOPS-1' }),
+      ],
+      graphEdges: [
+        makeEdge('PLAT-1', 'MOBL-1', 'depends_on'),
+        makeEdge('MOBL-1', 'SECOPS-1', 'depends_on'),
+      ],
+      maxChainLength: 3,
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(crossProjectChain).toHaveLength(1);
+    expect(crossProjectChain[0].severity).toBe('high');
   });
 });
 
@@ -361,6 +380,303 @@ describe('R08 untested integration', () => {
         epics,
         graphEdges,
         integrationTestSignals: { available: false },
+        now: NOW,
+      }),
+    ).toHaveLength(0);
+  });
+});
+
+describe('R09 team ownership gap & native fallbacks', () => {
+  it('flags unowned spaces and disjoint cross-team handoffs via Teamwork Graph', () => {
+    const epics = [
+      makeEpic({ key: 'PLAT-1', assignee: { accountId: 'u1', displayName: 'Alice' } }),
+      makeEpic({ key: 'MOBL-2', assignee: undefined }),
+    ];
+    const edges = [makeEdge('PLAT-1', 'MOBL-2', 'depends_on')];
+
+    const unownedRisks = detectTeamOwnershipGap({
+      projectKey: 'PLAT',
+      epics,
+      pages: [],
+      graphEdges: edges,
+      teamworkGraph: {
+        available: true,
+        queriedAt: NOW.toISOString(),
+        teamsBySpace: {},
+        spacesByTeam: {},
+        pageOwners: {},
+        linkedDeployments: [],
+        linkedPullRequests: [],
+      },
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(unownedRisks.some((r) => r.id === 'risk-team-ownership-unowned-PLAT')).toBe(true);
+
+    const handoffRisks = detectTeamOwnershipGap({
+      projectKey: 'PLAT',
+      epics,
+      pages: [],
+      graphEdges: edges,
+      teamworkGraph: {
+        available: true,
+        queriedAt: NOW.toISOString(),
+        teamsBySpace: {
+          PLAT: [{ teamId: 't1', displayName: 'Platform Team' }],
+          MOBL: [{ teamId: 't2', displayName: 'Mobile Team' }],
+        },
+        spacesByTeam: {},
+        pageOwners: {},
+        linkedDeployments: [],
+        linkedPullRequests: [],
+      },
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(handoffRisks.some((r) => r.id === 'risk-team-ownership-handoff-PLAT-1-MOBL-2')).toBe(true);
+  });
+
+  it('matches stale specs by epic key mention, detects native release drift & missing runbook, and never emits ex/graphql URLs', () => {
+    const staleByMention = detectStaleSpec({
+      projectKey: 'PLAT',
+      epics: [makeEpic({ key: 'PLAT-99', updated: '2026-12-05T00:00:00Z' })],
+      pages: [makePage({ id: '201', title: 'ADR: PLAT-99 Architecture', labels: ['adr'], updatedAt: '2026-10-01T00:00:00Z' })],
+      graphEdges: [],
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(staleByMention).toHaveLength(1);
+    expect(staleByMention[0].evidence.every((e) => !e.url.includes('/ex/graphql'))).toBe(true);
+
+    const releaseDrift = detectDeploymentDrift({
+      projectKey: 'PLAT',
+      epics: [makeEpic({ key: 'PLAT-1', status: 'In Progress', fixVersions: ['v2.0'] })],
+      deployments: [],
+      projectVersions: [{ id: 'ver-1', name: 'v2.0', released: false, overdue: true, releaseDate: '2026-11-30' }],
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(releaseDrift).toHaveLength(1);
+    expect(releaseDrift[0].category).toBe('deployment_drift');
+
+    const nativeMissingRunbook = detectMissingRunbook({
+      projectKey: 'PLAT',
+      epics: [makeEpic({ key: 'PLAT-1', status: 'In Progress', fixVersions: ['v2.0'] })],
+      deployments: [],
+      pages: [makePage({ id: '1', spaceKey: 'PLAT', labels: ['adr'] })],
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(nativeMissingRunbook).toHaveLength(1);
+    expect(nativeMissingRunbook[0].category).toBe('missing_runbook');
+  });
+});
+
+describe('Additional R01-R09 edge cases', () => {
+  it('R01 deduplicates repeated cross-project dependency edges for the same epic pair', () => {
+    const epics = [
+      makeEpic({ key: 'PLAT-1', assignee: { accountId: 'u1', displayName: 'Alice' } }),
+      makeEpic({ key: 'MOBL-2', status: 'In Progress', assignee: undefined }),
+    ];
+    const risks = detectOrphanedDependency({
+      projectKey: 'PLAT',
+      epics,
+      graphEdges: [
+        makeEdge('PLAT-1', 'MOBL-2', 'depends_on'),
+        makeEdge('MOBL-2', 'PLAT-1', 'blocks'),
+      ],
+      now: NOW,
+    });
+    expect(risks).toHaveLength(1);
+  });
+
+  it('R02 detects stale spec via excerpt mention and suppresses fresh specs within threshold', () => {
+    const epics = [makeEpic({ key: 'PLAT-88', updated: '2026-12-06T00:00:00.000Z' })];
+    const staleViaExcerpt = detectStaleSpec({
+      projectKey: 'PLAT',
+      epics,
+      pages: [
+        makePage({
+          id: '301',
+          title: 'Gateway Architecture Spec',
+          labels: [],
+          excerpt: 'Tracks changes for PLAT-88 rollout.',
+          updatedAt: '2026-10-01T00:00:00.000Z',
+        }),
+      ],
+      graphEdges: [],
+      now: NOW,
+    });
+    expect(staleViaExcerpt).toHaveLength(1);
+
+    const freshSpec = detectStaleSpec({
+      projectKey: 'PLAT',
+      epics,
+      pages: [
+        makePage({
+          id: '302',
+          title: 'Gateway Architecture Spec',
+          labels: ['spec'],
+          excerpt: 'Tracks PLAT-88.',
+          updatedAt: '2026-11-25T00:00:00.000Z',
+        }),
+      ],
+      graphEdges: [],
+      staleDaysThreshold: 30,
+      now: NOW,
+    });
+    expect(freshSpec).toHaveLength(0);
+  });
+
+  it('R03 normalizes semver variations and detects released-while-open fixVersion drift', () => {
+    expect(versionsDiffer('v2.4', '2.4.0')).toBe(false);
+    expect(versionsDiffer('v2.4.1', '2.4.0')).toBe(true);
+
+    const risks = detectDeploymentDrift({
+      projectKey: 'PLAT',
+      epics: [makeEpic({ key: 'PLAT-7', status: 'In Progress', fixVersions: ['v3.0'] })],
+      deployments: [],
+      projectVersions: [{ id: 'ver-30', name: '3.0', released: true }],
+      siteUrl: SITE_URL,
+      now: NOW,
+    });
+    expect(risks).toHaveLength(1);
+    expect(risks[0].description).toContain('already marked Released');
+  });
+
+  it('R04 recognizes runbook keywords in page title and honors projectSpaceMap', () => {
+    const risks = detectMissingRunbook({
+      projectKey: 'SECOPS',
+      epics: [makeEpic({ key: 'SECOPS-1', fixVersions: ['v1.0'] })],
+      deployments: [makeDeployment({ id: 'd9', repository: 'sec/vault' })],
+      projectRepoMap: { SECOPS: 'sec/vault' },
+      projectSpaceMap: { SECOPS: ['SEC'] },
+      pages: [makePage({ id: '77', title: 'Vault Production Runbook', spaceKey: 'SEC', labels: [] })],
+      now: NOW,
+    });
+    expect(risks).toHaveLength(0);
+  });
+
+  it('R05 returns no SPOF risk when fewer than 2 active epics exist', () => {
+    const risks = detectSinglePointOfFailure({
+      projectKey: 'PLAT',
+      epics: [
+        makeEpic({ key: 'PLAT-1', status: 'In Progress', assignee: { accountId: 'a1', displayName: 'Alice' } }),
+        makeEpic({ key: 'PLAT-2', status: 'Done', assignee: { accountId: 'b1', displayName: 'Bob' } }),
+      ],
+      now: NOW,
+    });
+    expect(risks).toHaveLength(0);
+  });
+
+  it('R06 terminates cleanly on a pure short dependency cycle below threshold', () => {
+    const epics = [makeEpic({ key: 'PLAT-1' }), makeEpic({ key: 'PLAT-2' })];
+    const risks = detectBlockedCriticalPath({
+      projectKey: 'PLAT',
+      epics,
+      graphEdges: [
+        makeEdge('PLAT-1', 'PLAT-2', 'depends_on'),
+        makeEdge('PLAT-2', 'PLAT-1', 'depends_on'),
+      ],
+      maxChainLength: 3,
+      now: NOW,
+    });
+    expect(risks).toHaveLength(0);
+  });
+
+  it('R07 suppresses scope creep when added assignee capacity matches growth', () => {
+    const risks = detectScopeCreep({
+      projectKey: 'PLAT',
+      epics: [
+        makeEpic({
+          key: 'PLAT-9',
+          updated: '2026-12-06T00:00:00Z',
+          customFields: {
+            recentIssueCount: 16,
+            baselineIssueCount: 10,
+            baselineAssigneeCount: 2,
+            recentAssigneeCount: 4,
+            addedAssignees: 2,
+          },
+        }),
+      ],
+      now: NOW,
+    });
+    expect(risks).toHaveLength(0);
+  });
+
+  it('R08 suppresses untested integration via epic label or Confluence contract-test page', () => {
+    const epics = [
+      makeEpic({ key: 'PLAT-1', labels: ['e2e-tested'], assignee: { accountId: 'u1', displayName: 'Alice' } }),
+      makeEpic({ key: 'MOBL-1', assignee: { accountId: 'u2', displayName: 'Bob' } }),
+    ];
+    const edges = [makeEdge('PLAT-1', 'MOBL-1', 'depends_on')];
+    expect(detectUntestedIntegration({ projectKey: 'PLAT', epics, graphEdges: edges, now: NOW })).toHaveLength(0);
+
+    const unlabeledEpics = [
+      makeEpic({ key: 'PLAT-1', assignee: { accountId: 'u1', displayName: 'Alice' } }),
+      makeEpic({ key: 'MOBL-1', assignee: { accountId: 'u2', displayName: 'Bob' } }),
+    ];
+    const testPage = makePage({
+      id: '800',
+      title: 'PLAT to MOBL Contract Suite',
+      labels: ['contract-test'],
+    });
+    expect(
+      detectUntestedIntegration({
+        projectKey: 'PLAT',
+        epics: unlabeledEpics,
+        graphEdges: edges,
+        pages: [testPage],
+        now: NOW,
+      }),
+    ).toHaveLength(0);
+  });
+
+  it('R09 suppresses handoff gap for shared Teamwork Graph teams and skips when TWG unavailable', () => {
+    const epics = [
+      makeEpic({ key: 'PLAT-1', assignee: { accountId: 'u1', displayName: 'Alice' } }),
+      makeEpic({ key: 'MOBL-2', assignee: undefined }),
+    ];
+    const edges = [makeEdge('PLAT-1', 'MOBL-2', 'depends_on')];
+
+    expect(
+      detectTeamOwnershipGap({
+        projectKey: 'PLAT',
+        epics,
+        pages: [],
+        graphEdges: edges,
+        teamworkGraph: {
+          available: false,
+          queriedAt: NOW.toISOString(),
+          teamsBySpace: {},
+          spacesByTeam: {},
+          pageOwners: {},
+          linkedDeployments: [],
+          linkedPullRequests: [],
+        },
+        now: NOW,
+      }),
+    ).toHaveLength(0);
+
+    expect(
+      detectTeamOwnershipGap({
+        projectKey: 'PLAT',
+        epics,
+        pages: [],
+        graphEdges: edges,
+        teamworkGraph: {
+          available: true,
+          queriedAt: NOW.toISOString(),
+          teamsBySpace: {
+            PLAT: [{ teamId: 'shared-team', displayName: 'Core Delivery' }],
+            MOBL: [{ teamId: 'shared-team', displayName: 'Core Delivery' }],
+          },
+          spacesByTeam: {},
+          pageOwners: {},
+          linkedDeployments: [],
+          linkedPullRequests: [],
+        },
         now: NOW,
       }),
     ).toHaveLength(0);

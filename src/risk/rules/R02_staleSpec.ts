@@ -46,11 +46,33 @@ export function detectStaleSpec(context: R02Context): Risk[] {
     (e) => e.relationship === 'relates_to' && e.source.type === 'issue' && e.target.type === 'page',
   );
 
+  const matchedPairs = new Set<string>();
+  const candidates: Array<{ epic: JiraEpic; page: ConfluencePage; edgeCreatedAt: string; via: string }> = [];
+
   for (const edge of relatesToEdges) {
     const epic = activeEpics.find((e) => e.key === edge.source.id);
     const page = specPages.find((p) => p.id === edge.target.id);
     if (!epic || !page) continue;
+    const pairKey = `${epic.key}->${page.id}`;
+    if (matchedPairs.has(pairKey)) continue;
+    matchedPairs.add(pairKey);
+    candidates.push({ epic, page, edgeCreatedAt: edge.createdAt, via: `${edge.source.id} relates_to ${edge.target.id}` });
+  }
 
+  // Also match spec pages whose title or excerpt explicitly references an active epic key.
+  for (const epic of activeEpics) {
+    const epicPattern = new RegExp(`\\b${epic.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    for (const page of specPages) {
+      const pairKey = `${epic.key}->${page.id}`;
+      if (matchedPairs.has(pairKey)) continue;
+      if (epicPattern.test(`${page.title} ${page.excerpt}`)) {
+        matchedPairs.add(pairKey);
+        candidates.push({ epic, page, edgeCreatedAt: page.updatedAt, via: `${page.title} mentions ${epic.key}` });
+      }
+    }
+  }
+
+  for (const { epic, page, edgeCreatedAt, via } of candidates) {
     const pageUpdatedMs = Date.parse(page.updatedAt);
     const epicUpdatedMs = Date.parse(epic.updated);
     if (Number.isNaN(pageUpdatedMs) || Number.isNaN(epicUpdatedMs)) continue;
@@ -80,16 +102,16 @@ export function detectStaleSpec(context: R02Context): Risk[] {
       },
       {
         type: 'graph_edge',
-        id: `${edge.source.id}-${edge.target.id}`,
-        title: `${edge.source.id} relates_to ${edge.target.id}`,
-        url: 'https://api.atlassian.com/ex/graphql',
-        timestamp: edge.createdAt,
-        excerpt: `Graph dependency: ${edge.source.id} → ${edge.target.id} (relates_to)`,
+        id: `${epic.key}-${page.id}`,
+        title: via,
+        url: page.url || resolveIssueUrl(epic, siteUrl),
+        timestamp: edgeCreatedAt,
+        excerpt: `Context link: ${via}`,
       },
     ];
 
     risks.push({
-      id: `risk-stale-spec-${edge.source.id}-${edge.target.id}`,
+      id: `risk-stale-spec-${epic.key}-${page.id}`,
       projectKey,
       title: `Stale spec: ${page.title} not updated in ${daysSincePageUpdate} days while epic active`,
       description: `Confluence page ${page.title} (${page.id}) was last updated ${daysSincePageUpdate} days ago, while linked active epic ${epic.key} (${epic.summary}) was updated ${epic.updated}.`,

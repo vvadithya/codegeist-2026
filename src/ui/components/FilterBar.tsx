@@ -24,6 +24,7 @@ const fields = [
       'blocked_critical_path',
       'scope_creep',
       'untested_integration',
+      'team_ownership_gap',
     ],
   },
   {

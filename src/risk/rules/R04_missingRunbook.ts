@@ -1,5 +1,5 @@
-import type { BitbucketDeployment, ConfluencePage, JiraEpic, Risk, RiskEvidence } from '../../types';
-import { extractProjectKey, getIsoNow, resolveRepoForProject } from './shared';
+import type { BitbucketDeployment, ConfluencePage, JiraEpic, JiraProjectVersion, Risk, RiskEvidence } from '../../types';
+import { extractProjectKey, getIsoNow, isEpicClosed, resolveIssueUrl, resolveRepoForProject } from './shared';
 
 export interface R04Context {
   epics: JiraEpic[];
@@ -8,7 +8,9 @@ export interface R04Context {
   projectKey: string;
   projectRepoMap?: Record<string, string>;
   projectSpaceMap?: Record<string, string[]>;
+  projectVersions?: JiraProjectVersion[];
   confluenceAvailable?: boolean;
+  siteUrl?: string;
   now?: Date;
 }
 
@@ -20,7 +22,9 @@ export function detectMissingRunbook(context: R04Context): Risk[] {
     projectKey,
     projectRepoMap,
     projectSpaceMap,
+    projectVersions,
     confluenceAvailable = true,
+    siteUrl,
     now,
   } = context;
 
@@ -32,7 +36,11 @@ export function detectMissingRunbook(context: R04Context): Risk[] {
   const timestamp = getIsoNow(now);
   const risks: Risk[] = [];
 
-  const runbookPages = pages.filter((p) => (p.labels || []).some((l) => l.toLowerCase() === 'runbook'));
+  const runbookPages = pages.filter(
+    (p) =>
+      (p.labels || []).some((l) => l.toLowerCase() === 'runbook') ||
+      /\brunbook\b/i.test(p.title || ''),
+  );
 
   const prodDeployments = deployments.filter(
     (d) => /^prod(uction)?$/i.test((d.environment || '').trim()) && d.status === 'SUCCESSFUL',
@@ -83,6 +91,52 @@ export function detectMissingRunbook(context: R04Context): Risk[] {
       createdAt: timestamp,
       updatedAt: timestamp,
     });
+  }
+
+  // Native Jira+Confluence fallback: active release target (fixVersion) with zero Confluence runbooks in project spaces.
+  if (risks.length === 0 && deployedRepos.length === 0) {
+    const normalizedProject = projectKey.trim().toUpperCase();
+    const releaseEpics = epics.filter(
+      (e) =>
+        extractProjectKey(e.key) === normalizedProject &&
+        !isEpicClosed(e.status) &&
+        e.fixVersions.length > 0,
+    );
+    const hasVersions = releaseEpics.length > 0 || (projectVersions && projectVersions.length > 0);
+    const hasAnyRunbook = runbookPages.some((p) => {
+      const space = p.spaceKey.trim().toUpperCase();
+      const mapped = projectSpaceMap?.[normalizedProject]?.map((s) => s.trim().toUpperCase()) || [];
+      return space === normalizedProject || mapped.includes(space) || `${p.title} ${p.excerpt}`.toUpperCase().includes(normalizedProject);
+    });
+
+    if (hasVersions && !hasAnyRunbook && releaseEpics.length > 0) {
+      const primaryEpic = releaseEpics[0];
+      risks.push({
+        id: `risk-missing-runbook-${normalizedProject}`,
+        projectKey: normalizedProject,
+        title: `Missing runbook: ${normalizedProject} release has no Confluence runbook`,
+        description: `Project ${normalizedProject} targets active release ${primaryEpic.fixVersions[0]} (${primaryEpic.key}), but no Confluence page labeled 'runbook' was found.`,
+        category: 'missing_runbook',
+        severity: 'medium',
+        confidence: 70,
+        evidence: [
+          {
+            type: 'jira_issue',
+            id: primaryEpic.key,
+            title: primaryEpic.summary,
+            url: resolveIssueUrl(primaryEpic, siteUrl),
+            timestamp: primaryEpic.updated,
+            excerpt: `fixVersions: [${primaryEpic.fixVersions.join(', ')}] · no Confluence 'runbook' page found`,
+          },
+        ],
+        affectedEpics: releaseEpics.slice(0, 5).map((e) => e.key),
+        affectedProjects: [normalizedProject],
+        owner: primaryEpic.assignee?.accountId,
+        status: 'open',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    }
   }
 
   return risks;

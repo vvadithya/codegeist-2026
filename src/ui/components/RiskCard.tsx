@@ -1,7 +1,8 @@
 import { memo, useState } from 'react';
-import { Box, Button, Heading, Inline, Link, Stack, Text, xcss } from '@forge/react';
+import { Box, Button, Heading, Inline, Link, Stack, Tag, TagGroup, Text, xcss } from '@forge/react';
 import { toSafeHttpsUrl } from '../../risk/rules/shared';
 import type { Risk } from '../../types';
+import type { RemediationMode } from './RemediationModal';
 import { SeverityBadge } from './SeverityBadge';
 
 const rowStyle = xcss({
@@ -15,6 +16,7 @@ interface RiskCardProps {
   risk: Risk;
   onDismiss: () => void;
   onAcknowledge: () => void;
+  onOpenRemediation?: (risk: Risk, mode: Exclude<RemediationMode, null>) => void;
   isAcknowledging: boolean;
 }
 
@@ -22,6 +24,7 @@ export const RiskCard = memo(function RiskCard({
   risk,
   onDismiss,
   onAcknowledge,
+  onOpenRemediation,
   isAcknowledging,
 }: RiskCardProps) {
   const [expanded, setExpanded] = useState(false);
@@ -34,6 +37,13 @@ export const RiskCard = memo(function RiskCard({
           <Text color="color.text.subtle">
             {risk.category.replace(/_/g, ' ')} · {risk.status} · {risk.confidence}% confidence
           </Text>
+          {risk.affectedProjects.length > 0 && (
+            <TagGroup>
+              {risk.affectedProjects.map((proj) => (
+                <Tag key={proj} text={proj} color="blue" />
+              ))}
+            </TagGroup>
+          )}
         </Inline>
         <Heading as="h3" size="small">{risk.title}</Heading>
         <Text>{risk.description}</Text>
@@ -41,6 +51,16 @@ export const RiskCard = memo(function RiskCard({
           {risk.evidence.length > 0 && (
             <Button appearance="subtle" onClick={() => setExpanded(!expanded)}>
               {expanded ? 'Hide evidence' : `Show evidence (${risk.evidence.length})`}
+            </Button>
+          )}
+          {onOpenRemediation && (
+            <Button appearance="subtle" onClick={() => onOpenRemediation(risk, 'task')}>
+              Create Task
+            </Button>
+          )}
+          {onOpenRemediation && risk.affectedEpics.length > 0 && (
+            <Button appearance="subtle" onClick={() => onOpenRemediation(risk, 'comment')}>
+              Post Alert
             </Button>
           )}
           {risk.status === 'open' && (

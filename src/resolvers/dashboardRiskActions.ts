@@ -1,4 +1,4 @@
-import { storage } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import { getUserDismissal, makeDismissalKey, setUserDismissal } from '../storage/userDismissals';
 import type { Risk, RiskSnapshot } from '../types';
 
@@ -16,13 +16,13 @@ export async function dismissRisk(accountId: string, riskId: string) {
 }
 
 export async function acknowledgeRisk(accountId: string, riskId: string) {
-  await storage.set(acknowledgmentKey(accountId, riskId), true);
+  await kvs.set(acknowledgmentKey(accountId, riskId), true);
 }
 
 export async function applyUserRiskActions(snapshot: RiskSnapshot, accountId: string): Promise<RiskSnapshot> {
   const results = await Promise.all(snapshot.risks.map(async (risk): Promise<Risk | null> => {
     if (await getUserDismissal(accountId, risk.id)) return null;
-    if (risk.status === 'open' && await storage.get(acknowledgmentKey(accountId, risk.id))) {
+    if (risk.status === 'open' && await kvs.get(acknowledgmentKey(accountId, risk.id))) {
       return { ...risk, status: 'acknowledged' };
     }
     return risk;

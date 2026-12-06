@@ -1,3 +1,5 @@
+import type { TeamworkGraphTeam } from './risk';
+
 export interface JiraEpic {
   key: string;
   summary: string;
@@ -10,6 +12,33 @@ export interface JiraEpic {
   issueType?: string;
   url?: string;
   customFields: Record<string, unknown>;
+}
+
+export interface JiraProjectVersion {
+  id: string;
+  name: string;
+  released: boolean;
+  overdue?: boolean;
+  releaseDate?: string;
+}
+
+export interface TeamworkGraphPullRequest {
+  issueKey: string;
+  id: string;
+  title: string;
+  url: string;
+  status?: string;
+  repository?: string;
+}
+
+export interface TeamworkGraphContext {
+  available: boolean;
+  queriedAt: string;
+  teamsBySpace: Record<string, TeamworkGraphTeam[]>;
+  spacesByTeam: Record<string, string[]>;
+  pageOwners: Record<string, { accountId?: string; displayName: string }>;
+  linkedDeployments: BitbucketDeployment[];
+  linkedPullRequests: TeamworkGraphPullRequest[];
 }
 
 export interface ConfluencePage {

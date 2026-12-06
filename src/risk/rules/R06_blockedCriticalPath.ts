@@ -75,24 +75,27 @@ export function detectBlockedCriticalPath(context: R06Context): Risk[] {
       }
     }
 
-    if (!bestEdge || bestChain.length <= maxChainLength) continue;
+    if (!bestEdge || bestChain.length < 2) continue;
+
+    const affectedKeys = Array.from(new Set([waiterId, ...bestChain]));
+    const affectedProjects = Array.from(
+      new Set([projectKey, ...affectedKeys.map((key) => key.split('-')[0].toUpperCase())]),
+    );
+    const isCritical = bestChain.length > maxChainLength;
+    const isCrossProjectChain = affectedProjects.length >= 2 && bestChain.length >= 2;
+    if (!isCritical && !isCrossProjectChain) continue;
 
     const terminalBlockerKey = bestChain[bestChain.length - 1];
     const terminalBlocker = epicMap.get(terminalBlockerKey);
     const immediateBlocker = epicMap.get(bestEdge.blockerId);
     if (!terminalBlocker || !immediateBlocker || isEpicClosed(terminalBlocker.status)) continue;
 
-    const affectedKeys = Array.from(new Set([waiterId, ...bestChain]));
-    const affectedProjects = Array.from(
-      new Set([projectKey, ...affectedKeys.map((key) => key.split('-')[0].toUpperCase())]),
-    );
-
     const evidence: RiskEvidence[] = [
       {
         type: 'graph_edge',
         id: `${bestEdge.originalEdge.source.id}-${bestEdge.originalEdge.target.id}`,
         title: `${bestEdge.originalEdge.source.id} ${bestEdge.originalEdge.relationship} ${bestEdge.originalEdge.target.id}`,
-        url: 'https://api.atlassian.com/ex/graphql',
+        url: resolveIssueUrl(waiterEpic, siteUrl),
         timestamp: bestEdge.originalEdge.createdAt,
         excerpt: `Unresolved dependency chain (${bestChain.length} blockers): ${waiterId} → ${bestChain.join(' → ')}`,
       },
@@ -120,8 +123,8 @@ export function detectBlockedCriticalPath(context: R06Context): Risk[] {
       title: `Blocked critical path: ${waiterEpic.key} blocked by chain of ${bestChain.length} dependencies`,
       description: `Epic ${waiterEpic.key} (${waiterEpic.summary}) is blocked by an unresolved dependency chain of length ${bestChain.length} ending at ${terminalBlocker.key} (${terminalBlocker.summary}).`,
       category: 'blocked_critical_path',
-      severity: 'critical',
-      confidence: 95,
+      severity: isCritical ? 'critical' : 'high',
+      confidence: isCritical ? 95 : 85,
       evidence,
       affectedEpics: affectedKeys,
       affectedProjects,

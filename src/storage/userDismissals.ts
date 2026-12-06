@@ -1,4 +1,4 @@
-import { storage } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import { UserDismissal } from '../types';
 
 const ENTITY_KEY = 'user-dismissals';
@@ -8,13 +8,13 @@ export function makeDismissalKey(userAccountId: string, riskId: string): string 
 }
 
 export async function getUserDismissal(userAccountId: string, riskId: string): Promise<UserDismissal | null> {
-  const entity = storage.entity<UserDismissal>(ENTITY_KEY);
+  const entity = kvs.entity<UserDismissal>(ENTITY_KEY);
   return (await entity.get(makeDismissalKey(userAccountId, riskId))) ?? null;
 }
 
 export async function setUserDismissal(dismissal: UserDismissal): Promise<void> {
   try {
-    const entity = storage.entity<UserDismissal>(ENTITY_KEY);
+    const entity = kvs.entity<UserDismissal>(ENTITY_KEY);
     await entity.set(dismissal.id, dismissal);
   } catch (error) {
     console.error('Failed to set user dismissal:', error);
@@ -24,7 +24,7 @@ export async function setUserDismissal(dismissal: UserDismissal): Promise<void> 
 
 export async function deleteUserDismissal(userAccountId: string, riskId: string): Promise<void> {
   try {
-    const entity = storage.entity<UserDismissal>(ENTITY_KEY);
+    const entity = kvs.entity<UserDismissal>(ENTITY_KEY);
     const key = makeDismissalKey(userAccountId, riskId);
     await entity.delete(key);
   } catch (error) {
@@ -35,7 +35,7 @@ export async function deleteUserDismissal(userAccountId: string, riskId: string)
 
 export async function getUserDismissals(userAccountId: string): Promise<UserDismissal[]> {
   try {
-    const query = storage.entity<UserDismissal>(ENTITY_KEY)
+    const query = kvs.entity<UserDismissal>(ENTITY_KEY)
       .query().index('by-user', { partition: [userAccountId] });
     const dismissals: UserDismissal[] = [];
     let cursor: string | undefined;

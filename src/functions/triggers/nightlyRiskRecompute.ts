@@ -3,30 +3,41 @@
  * Acquires a distributed lock, syncs project inputs, preserves last-known-good snapshots on error,
  * and cleans up stale snapshots beyond the 30-day retention window.
  */
-import { storage } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import { computeRiskSnapshot } from '../../risk/engine';
-import { getConfiguredProjects, getProjectMappings, getProjectRuleConfig } from '../../storage/riskConfig';
-import { cleanupStaleSnapshots, getRiskSnapshot, setRiskSnapshot } from '../../storage/riskSnapshots';
+import { getProjectMappings, getProjectRuleConfig } from '../../storage/riskConfig';
+import {
+  appendReadinessHistory,
+  cleanupStaleSnapshots,
+  getRiskSnapshot,
+  setRiskSnapshot,
+} from '../../storage/riskSnapshots';
 import type { RiskSnapshot } from '../../types';
 import type {
   BitbucketDeployment,
   ConfluencePage,
   GraphDependencyEdge,
   JiraEpic,
+  JiraProjectVersion,
+  TeamworkGraphContext,
 } from '../../types/ingestion';
 import {
   DEFAULT_SITE_URL,
   SITE_URL_STORAGE_KEY,
+  discoverJiraProjects,
   syncProject,
   type ProjectSyncAvailability,
 } from '../ingestion/scheduledFetch';
 import { getCachedSource, normalizeProjectKey } from '../ingestion/shared';
+import { emptyTeamworkGraphContext } from '../ingestion/teamworkGraph';
 
 const RECOMPUTE_LOCK_KEY = 'lock:recompute';
 const RECOMPUTE_LOCK_TTL_MS = 10 * 60 * 1000;
 
 export interface RecomputeProjectOptions {
   forceFetch?: boolean;
+  useUserContext?: boolean;
+  cloudId?: string;
 }
 
 export interface RecomputeProjectResult {
@@ -51,7 +62,7 @@ export async function handler(): Promise<void> {
 
   try {
     console.log('Starting scheduled risk recomputation...');
-    const projects = await getConfiguredProjects();
+    const projects = await discoverJiraProjects();
     let successCount = 0;
     let failureCount = 0;
 
@@ -99,21 +110,33 @@ export async function recomputeProject(
   let graphEdges = options.forceFetch
     ? null
     : await getCachedSource<GraphDependencyEdge[]>('graph-edges', projectKey);
+  let projectVersions = options.forceFetch
+    ? null
+    : await getCachedSource<JiraProjectVersion[]>('project-versions', projectKey);
+  let teamworkGraph = options.forceFetch
+    ? null
+    : await getCachedSource<TeamworkGraphContext>('twg-context', projectKey);
 
-  let baseUrl = ((await storage.get(SITE_URL_STORAGE_KEY)) as string | undefined) || DEFAULT_SITE_URL;
+  let baseUrl = ((await kvs.get(SITE_URL_STORAGE_KEY)) as string | undefined) || DEFAULT_SITE_URL;
   let availability: ProjectSyncAvailability = {
     jira: epics !== null,
     confluence: pages !== null,
     bitbucket: deployments !== null,
     graph: graphEdges !== null,
+    teamworkGraph: Boolean(teamworkGraph?.available),
   };
   let errors: Record<string, string> = {};
 
   if (options.forceFetch || epics === null || graphEdges === null) {
-    const syncResult = await syncProject(projectKey);
+    const syncResult = await syncProject(projectKey, {
+      useUserContext: options.useUserContext,
+      cloudId: options.cloudId,
+    });
     baseUrl = syncResult.baseUrl;
     availability = syncResult.availability;
     errors = syncResult.errors;
+    projectVersions = syncResult.projectVersions;
+    teamworkGraph = syncResult.teamworkGraph;
 
     if (syncResult.availability.jira) {
       epics = syncResult.epics;
@@ -172,9 +195,23 @@ export async function recomputeProject(
     },
     projectRepoMap,
     projectSpaceMap,
+    projectVersions: projectVersions || [],
+    teamworkGraph: teamworkGraph || emptyTeamworkGraphContext(false),
   });
 
   await setRiskSnapshot(snapshot);
+  if (snapshot.readiness) {
+    await appendReadinessHistory(projectKey, {
+      computedAt: snapshot.computedAt,
+      readinessScore: snapshot.readiness.score,
+      verdict: snapshot.readiness.verdict,
+      total: snapshot.summary.total,
+      critical: snapshot.summary.bySeverity.critical,
+      high: snapshot.summary.bySeverity.high,
+      medium: snapshot.summary.bySeverity.medium,
+      low: snapshot.summary.bySeverity.low,
+    });
+  }
   const storedSnapshot = await getRiskSnapshot(projectKey);
   const verifiedReadBack = Boolean(
     storedSnapshot && storedSnapshot.computedAt === snapshot.computedAt,
@@ -222,11 +259,11 @@ export async function recomputeProject(
 
 async function acquireLock(nowMs = Date.now()): Promise<boolean> {
   try {
-    const existing = (await storage.get(RECOMPUTE_LOCK_KEY)) as { expiresAt?: number } | undefined;
+    const existing = (await kvs.get(RECOMPUTE_LOCK_KEY)) as { expiresAt?: number } | undefined;
     if (existing && typeof existing.expiresAt === 'number' && existing.expiresAt > nowMs) {
       return false;
     }
-    await storage.set(RECOMPUTE_LOCK_KEY, {
+    await kvs.set(RECOMPUTE_LOCK_KEY, {
       acquiredAt: new Date(nowMs).toISOString(),
       expiresAt: nowMs + RECOMPUTE_LOCK_TTL_MS,
     });
@@ -239,7 +276,7 @@ async function acquireLock(nowMs = Date.now()): Promise<boolean> {
 
 async function releaseLock(): Promise<void> {
   try {
-    await storage.delete(RECOMPUTE_LOCK_KEY);
+    await kvs.delete(RECOMPUTE_LOCK_KEY);
   } catch (error) {
     console.error('Failed to release recompute lock:', error);
   }

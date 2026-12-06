@@ -3,6 +3,7 @@
  */
 import { z } from 'zod';
 import { compareRisks } from '../../risk/demoSnapshot';
+import { computeReleaseReadiness } from '../../risk/readiness';
 import {
   listLiveProjectKeys,
   resolveLiveOrSampleSnapshot,
@@ -22,6 +23,7 @@ const inputs = z.object({
     'blocked_critical_path',
     'scope_creep',
     'untested_integration',
+    'team_ownership_gap',
   ]).optional(),
   timeframe: z.string().regex(/^P[1-9]\d{0,5}D$/i, 'Use an ISO day duration such as P30D.').optional(),
   limit: z.number().int().min(1).max(200).default(50),
@@ -72,10 +74,14 @@ export async function handler(params: MCPGetRiskReportParams): Promise<MCPToolRe
       status: risk.status,
     }));
 
+  const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
+
   return {
     projectKey: snapshot.projectKey,
     computedAt: snapshot.computedAt,
     source,
+    readiness,
+    ...(snapshot.teamworkGraph ? { teamworkGraph: snapshot.teamworkGraph } : {}),
     summary: snapshot.summary,
     risks,
   };

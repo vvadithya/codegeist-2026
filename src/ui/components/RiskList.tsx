@@ -3,6 +3,7 @@ import { Stack, Text } from '@forge/react';
 import type { Risk, RiskSeverity } from '../../types';
 import { EmptyState } from './EmptyState';
 import type { RiskFilters } from './FilterBar';
+import type { RemediationMode } from './RemediationModal';
 import { RiskCard } from './RiskCard';
 
 const severityOrder: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'info'];
@@ -10,24 +11,35 @@ const severityOrder: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'inf
 interface RiskListProps {
   risks: Risk[];
   filters: RiskFilters;
+  searchQuery?: string;
   onDismiss: (id: string) => void;
   onAcknowledge: (id: string) => void;
+  onOpenRemediation?: (risk: Risk, mode: Exclude<RemediationMode, null>) => void;
+  onPreviewDemo?: () => void;
   isAcknowledging: (id: string) => boolean;
 }
 
 export const RiskList = memo(function RiskList({
   risks,
   filters,
+  searchQuery = '',
   onDismiss,
   onAcknowledge,
+  onOpenRemediation,
+  onPreviewDemo,
   isAcknowledging,
 }: RiskListProps) {
+  const needle = searchQuery.trim().toLowerCase();
   const visibleRisks = risks
     .filter(
       (risk) =>
         (filters.severity.length === 0 || filters.severity.includes(risk.severity)) &&
         (filters.category.length === 0 || filters.category.includes(risk.category)) &&
-        (filters.status.length === 0 || filters.status.includes(risk.status)),
+        (filters.status.length === 0 || filters.status.includes(risk.status)) &&
+        (!needle ||
+          `${risk.id} ${risk.title} ${risk.description} ${risk.affectedEpics.join(' ')} ${risk.affectedProjects.join(' ')}`
+            .toLowerCase()
+            .includes(needle)),
     )
     .sort(
       (a, b) =>
@@ -36,7 +48,7 @@ export const RiskList = memo(function RiskList({
     );
 
   if (visibleRisks.length === 0) {
-    return <EmptyState hasRisks={risks.length > 0} />;
+    return <EmptyState hasRisks={risks.length > 0} onPreviewDemo={onPreviewDemo} />;
   }
 
   return (
@@ -50,6 +62,7 @@ export const RiskList = memo(function RiskList({
           risk={risk}
           onDismiss={() => onDismiss(risk.id)}
           onAcknowledge={() => onAcknowledge(risk.id)}
+          onOpenRemediation={onOpenRemediation}
           isAcknowledging={isAcknowledging(risk.id)}
         />
       ))}

@@ -1,22 +1,74 @@
 /**
- * @fileoverview Main Jira Project Sidebar UI Kit dashboard for Cross-Project Risk Radar.
+ * @fileoverview Main Jira Project Sidebar UI Kit 4-Tab Release Risk Command Center.
  */
 import { useState } from 'react';
-import { Button, Inline, Lozenge, SectionMessage, Spinner, Stack, Text } from '@forge/react';
-import type { RiskSeverity } from '../../types';
-import { FilterBar, RiskList } from '../components';
+import {
+  Button,
+  Inline,
+  Label,
+  SectionMessage,
+  Spinner,
+  Stack,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  Text,
+  Textfield,
+} from '@forge/react';
+import type { Risk, RiskSeverity } from '../../types';
+import {
+  AnalyticsCharts,
+  BlastRadiusTab,
+  FilterBar,
+  ReadinessHero,
+  RemediationModal,
+  RiskList,
+  SettingsTab,
+  type RemediationMode,
+} from '../components';
 import type { RiskFilters } from '../components/FilterBar';
 import { useRiskSnapshot } from '../hooks';
 
 const SEVERITIES: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
+function readSearchValue(event: unknown): string {
+  if (typeof event === 'string') return event;
+  const target = (event as { target?: { value?: unknown } } | undefined)?.target;
+  return typeof target?.value === 'string' ? target.value : '';
+}
+
 export function Dashboard() {
-  const { state, reload, syncNow, syncing, pending, actionError, actOnRisk } = useRiskSnapshot();
+  const {
+    state,
+    extras,
+    demoMode,
+    reload,
+    loadExtras,
+    toggleDemoMode,
+    syncNow,
+    syncing,
+    pending,
+    remediating,
+    savingSettings,
+    actionError,
+    actionSuccess,
+    actOnRisk,
+    createMitigationTask,
+    postRiskComment,
+    saveSettings,
+  } = useRiskSnapshot();
+
   const [filters, setFilters] = useState<RiskFilters>({
     severity: [],
     category: [],
     status: [],
   });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [remediationTarget, setRemediationTarget] = useState<{
+    risk: Risk;
+    mode: Exclude<RemediationMode, null>;
+  } | null>(null);
 
   if (state.status === 'loading') {
     return (
@@ -36,14 +88,8 @@ export function Dashboard() {
   }
 
   const { snapshot } = state;
-  const isLive = snapshot.source === 'live';
-  const computedAt = new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: 'UTC',
-  }).format(new Date(snapshot.computedAt));
-
-  const isBusy = syncing || Object.keys(pending).length > 0;
+  const isBusy = syncing || remediating || savingSettings || Object.keys(pending).length > 0;
+  const visibleRiskItems = snapshot.risks.filter((risk) => pending[risk.id] !== 'dismissRisk');
 
   function toggleSeverity(severity: RiskSeverity) {
     setFilters((current) => ({
@@ -56,30 +102,19 @@ export function Dashboard() {
 
   return (
     <Stack space="space.300">
-      <Inline spread="space-between" space="space.200" alignBlock="center" shouldWrap>
-        <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Lozenge appearance={isLive ? 'success' : 'default'}>
-            {isLive ? 'Live data' : 'Sample data'}
-          </Lozenge>
-          <Text color="color.text.subtle">
-            {snapshot.projectKey} · Computed {computedAt} UTC · Trend: {snapshot.summary.trend}
-          </Text>
-        </Inline>
-        <Inline space="space.100">
-          <Button appearance="primary" onClick={syncNow} isDisabled={isBusy}>
-            {syncing ? 'Syncing…' : 'Sync now'}
-          </Button>
-          <Button onClick={reload} isDisabled={isBusy}>
-            Refresh
-          </Button>
-        </Inline>
-      </Inline>
+      <ReadinessHero
+        snapshot={snapshot}
+        demoMode={demoMode}
+        isBusy={isBusy}
+        syncing={syncing}
+        onSyncNow={syncNow}
+        onReload={reload}
+        onToggleDemo={toggleDemoMode}
+      />
 
       <Inline space="space.100" shouldWrap>
         {SEVERITIES.map((severity) => {
-          const count = snapshot.risks.filter(
-            (risk) => risk.severity === severity && pending[risk.id] !== 'dismissRisk',
-          ).length;
+          const count = visibleRiskItems.filter((risk) => risk.severity === severity).length;
           const label = `${severity.charAt(0).toUpperCase() + severity.slice(1)}: ${count}`;
           const selected = filters.severity.includes(severity);
           return (
@@ -100,13 +135,103 @@ export function Dashboard() {
           <Text>{actionError}</Text>
         </SectionMessage>
       )}
-      <FilterBar filters={filters} onChange={setFilters} />
-      <RiskList
-        risks={snapshot.risks.filter((risk) => pending[risk.id] !== 'dismissRisk')}
-        filters={filters}
-        onDismiss={(id) => actOnRisk(id, 'dismissRisk')}
-        onAcknowledge={(id) => actOnRisk(id, 'acknowledgeRisk')}
-        isAcknowledging={(id) => pending[id] === 'acknowledgeRisk'}
+      {actionSuccess && (
+        <SectionMessage appearance="success">
+          <Text>{actionSuccess}</Text>
+        </SectionMessage>
+      )}
+
+      <Tabs
+        id="risk-radar-tabs"
+        onChange={(index) => {
+          if (index > 0) {
+            void loadExtras(demoMode ? 'PLATFORM' : snapshot.projectKey);
+          }
+        }}
+      >
+        <TabList>
+          <Tab>Risk Register ({visibleRiskItems.length})</Tab>
+          <Tab>Analytics &amp; Trends</Tab>
+          <Tab>Blast Radius</Tab>
+          <Tab>Rules &amp; Settings</Tab>
+        </TabList>
+
+        <TabPanel>
+          <Stack space="space.200">
+            <Stack space="space.050">
+              <Label labelFor="risk-search">Search risks</Label>
+              <Textfield
+                id="risk-search"
+                placeholder="Search by epic key, project, or risk title..."
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(readSearchValue(event))}
+              />
+            </Stack>
+            <FilterBar filters={filters} onChange={setFilters} />
+            <RiskList
+              risks={visibleRiskItems}
+              filters={filters}
+              searchQuery={searchQuery}
+              onDismiss={(id) => actOnRisk(id, 'dismissRisk')}
+              onAcknowledge={(id) => actOnRisk(id, 'acknowledgeRisk')}
+              onOpenRemediation={(risk, mode) => setRemediationTarget({ risk, mode })}
+              onPreviewDemo={!demoMode ? toggleDemoMode : undefined}
+              isAcknowledging={(id) => pending[id] === 'acknowledgeRisk'}
+            />
+          </Stack>
+        </TabPanel>
+
+        <TabPanel>
+          <AnalyticsCharts
+            snapshot={snapshot}
+            history={extras?.history ?? []}
+          />
+        </TabPanel>
+
+        <TabPanel>
+          <BlastRadiusTab targets={extras?.blastTargets ?? []} />
+        </TabPanel>
+
+        <TabPanel>
+          <SettingsTab
+            projectKey={snapshot.projectKey}
+            ruleConfigs={extras?.ruleConfigs ?? []}
+            mapping={extras?.mapping ?? null}
+            saving={savingSettings}
+            onSave={(payload) =>
+              void saveSettings({ projectKey: snapshot.projectKey, ...payload })
+            }
+          />
+        </TabPanel>
+      </Tabs>
+
+      <RemediationModal
+        mode={remediationTarget?.mode ?? null}
+        risk={remediationTarget?.risk ?? null}
+        projectKey={snapshot.projectKey}
+        submitting={remediating}
+        onClose={() => setRemediationTarget(null)}
+        onConfirmTask={async (summary) => {
+          if (!remediationTarget) return;
+          try {
+            await createMitigationTask(
+              remediationTarget.risk.id,
+              snapshot.projectKey,
+              summary,
+            );
+            setRemediationTarget(null);
+          } catch {
+            // Error banner handled by hook.
+          }
+        }}
+        onConfirmComment={async (issueKey, body) => {
+          try {
+            await postRiskComment(issueKey, body);
+            setRemediationTarget(null);
+          } catch {
+            // Error banner handled by hook.
+          }
+        }}
       />
     </Stack>
   );

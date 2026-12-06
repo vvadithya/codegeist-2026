@@ -3,8 +3,10 @@
  * Answers conversational delivery-risk queries with cited evidence from live or sample snapshots.
  */
 import { compareRisks, demoSnapshot } from '../../risk/demoSnapshot';
+import { computeReleaseReadiness } from '../../risk/readiness';
 import { toSafeHttpsUrl } from '../../risk/rules/shared';
 import { listLiveProjectKeys, resolveLiveOrSampleSnapshot } from '../../storage/liveSnapshots';
+import { getAllRiskSnapshots } from '../../storage/riskSnapshots';
 import type { RiskCategory, RiskSeverity } from '../../types';
 
 export interface RovoAgentRequest {
@@ -27,6 +29,7 @@ const categories: Array<[RegExp, RiskCategory]> = [
   [/\b(?:blocked|critical path)\b/, 'blocked_critical_path'],
   [/\bscope creep\b/, 'scope_creep'],
   [/\buntested integrations?\b/, 'untested_integration'],
+  [/\b(?:team ownership|ownership gap|unowned space)\b/, 'team_ownership_gap'],
 ];
 
 async function buildHelpText(): Promise<string> {
@@ -40,7 +43,8 @@ async function buildHelpText(): Promise<string> {
   return [
     sourceNote,
     '',
-    `- “What’s at risk in ${exampleProject}?” lists the five highest-priority risks.`,
+    '- “What’s at risk in ${exampleProject}?” lists the five highest-priority risks.'.replace('${exampleProject}', exampleProject),
+    '- “Can we ship ' + exampleProject + '?” checks the Release Readiness Gate (SHIP / CAUTION / HOLD).',
     '- “Show critical risks” or “Any deployment drift?” filters by severity or category.',
     '- “Explain RISK-001” shows one risk and its source evidence.',
   ].join('\n');
@@ -50,6 +54,19 @@ export async function handler(request: RovoAgentRequest): Promise<RovoAgentRespo
   const query = typeof request?.query === 'string' ? request.query.trim() : '';
   if (!query || /^(?:help|what can you do|can you help)[?!.]*$/i.test(query)) {
     return { text: await buildHelpText() };
+  }
+
+  if (/\b(?:across all projects|all projects|portfolio)\b/i.test(query) && !request.projectKey) {
+    const allSnapshots = await getAllRiskSnapshots();
+    const list = allSnapshots.length > 0 ? allSnapshots : [demoSnapshot];
+    const sourceLabel = allSnapshots.length > 0 ? 'Live data' : 'Sample data';
+    const rows = list.map((snap) => {
+      const readiness = snap.readiness ?? computeReleaseReadiness(snap.risks);
+      return `- **${snap.projectKey}**: ${readiness.verdict} (${readiness.score}/100) · ${snap.summary.total} risks (${readiness.blockingCount} blocking)`;
+    });
+    return {
+      text: [`**Portfolio Release Readiness (${sourceLabel})**`, ...rows].join('\n'),
+    };
   }
 
   const mentionedProject =
@@ -92,9 +109,10 @@ export async function handler(request: RovoAgentRequest): Promise<RovoAgentRespo
     };
   }
 
+  const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
   const lines = [
     `**${riskId ? 'Risk details' : 'Top risks'} in ${snapshot.projectKey}**`,
-    `${sourceLabel} · Snapshot computed ${snapshot.computedAt}`,
+    `${sourceLabel} · Snapshot computed ${snapshot.computedAt} · Readiness: ${readiness.verdict} (${readiness.score}/100)`,
   ];
   for (const risk of risks) {
     lines.push('', `**${risk.id.toUpperCase()} · ${risk.title}**`, risk.description);

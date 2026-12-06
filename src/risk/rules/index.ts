@@ -21,3 +21,6 @@ export type { R07Context } from './R07_scopeCreep';
 
 export { detectUntestedIntegration } from './R08_untestedIntegration';
 export type { IntegrationTestSignals, R08Context } from './R08_untestedIntegration';
+
+export { detectTeamOwnershipGap } from './R09_teamOwnershipGap';
+export type { R09Context } from './R09_teamOwnershipGap';

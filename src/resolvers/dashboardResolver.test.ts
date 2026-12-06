@@ -7,10 +7,11 @@ import type { BitbucketDeployment, RiskSnapshot } from '../types';
 import { handler, type DashboardSnapshot } from './dashboardResolver';
 import { applyUserRiskActions, dismissRisk } from './dashboardRiskActions';
 
-const { kvRecords, entityRecords, jiraMock, confluenceMock } = vi.hoisted(() => ({
+const { kvRecords, entityRecords, jiraMock, userJiraMock, confluenceMock } = vi.hoisted(() => ({
   kvRecords: new Map<string, unknown>(),
   entityRecords: new Map<string, Map<string, unknown>>(),
   jiraMock: vi.fn(),
+  userJiraMock: vi.fn(),
   confluenceMock: vi.fn(),
 }));
 
@@ -23,11 +24,51 @@ function getEntityMap(name: string) {
   return map;
 }
 
+vi.mock('@forge/kvs', () => ({
+  kvs: {
+    entity: (name: string) => {
+      const map = getEntityMap(name);
+      return {
+        get: async (key: string) => map.get(key),
+        set: async (key: string, value: unknown) => {
+          map.set(key, value);
+        },
+        delete: async (key: string) => {
+          map.delete(key);
+        },
+        query: () => ({
+          index: () => {
+            const buildBuilder = (cursor?: string) => ({
+              cursor: (next: string) => buildBuilder(next),
+              getMany: async () => {
+                const items = Array.from(map.entries()).map(([key, value]) => ({ key, value }));
+                const start = cursor ? Number(cursor) : 0;
+                return { results: items.slice(start), nextCursor: undefined };
+              },
+            });
+            return buildBuilder();
+          },
+        }),
+      };
+    },
+    get: async (key: string) => kvRecords.get(key),
+    set: async (key: string, value: unknown) => {
+      kvRecords.set(key, value);
+    },
+    delete: async (key: string) => {
+      kvRecords.delete(key);
+    },
+  },
+}));
+
 vi.mock('@forge/api', () => {
   const apiObj = {
     asApp: () => ({
       requestJira: jiraMock,
       requestConfluence: confluenceMock,
+    }),
+    asUser: () => ({
+      requestJira: userJiraMock,
     }),
     fetch: vi.fn(),
   };
@@ -35,40 +76,6 @@ vi.mock('@forge/api', () => {
     default: apiObj,
     route: (strings: TemplateStringsArray, ...values: unknown[]) =>
       strings.reduce((acc, str, idx) => acc + str + (values[idx] ?? ''), ''),
-    storage: {
-      entity: (name: string) => {
-        const map = getEntityMap(name);
-        return {
-          get: async (key: string) => map.get(key),
-          set: async (key: string, value: unknown) => {
-            map.set(key, value);
-          },
-          delete: async (key: string) => {
-            map.delete(key);
-          },
-          query: () => ({
-            index: () => {
-              const buildBuilder = (cursor?: string) => ({
-                cursor: (next: string) => buildBuilder(next),
-                getMany: async () => {
-                  const items = Array.from(map.entries()).map(([key, value]) => ({ key, value }));
-                  const start = cursor ? Number(cursor) : 0;
-                  return { results: items.slice(start), nextCursor: undefined };
-                },
-              });
-              return buildBuilder();
-            },
-          }),
-        };
-      },
-      get: async (key: string) => kvRecords.get(key),
-      set: async (key: string, value: unknown) => {
-        kvRecords.set(key, value);
-      },
-      delete: async (key: string) => {
-        kvRecords.delete(key);
-      },
-    },
   };
 });
 
@@ -104,6 +111,7 @@ beforeEach(() => {
   kvRecords.clear();
   entityRecords.clear();
   jiraMock.mockReset();
+  userJiraMock.mockReset();
   confluenceMock.mockReset();
 });
 
@@ -262,4 +270,188 @@ it('serves 50-risk live snapshots with p95 latency well under 500ms', async () =
   durationsMs.sort((a, b) => a - b);
   const p95 = durationsMs[Math.floor(durationsMs.length * 0.95) - 1];
   expect(p95).toBeLessThan(500);
+});
+
+it('serves dashboard extras, demo scenario, blast radius, settings CRUD, and Jira remediation writes', async () => {
+  const extras = (await invoke('getDashboardExtras', 'one', undefined, 'PLATFORM')) as {
+    projectKey: string;
+    blastTargets: Array<{ rootKey: string; directDependents: string[] }>;
+  };
+  expect(extras.projectKey).toBe('PLATFORM');
+  expect(extras.blastTargets.length).toBeGreaterThan(0);
+
+  const demo = (await invoke('getDemoScenarioSnapshot', 'one')) as DashboardSnapshot;
+  expect(demo.source).toBe('sample');
+  expect(demo.readiness?.verdict).toBe('HOLD');
+
+  const blast = (await invoke('getEpicBlastRadius', 'one', { issueKey: 'PLAT-123' })) as {
+    directDependents: string[];
+  };
+  expect(blast.directDependents).toEqual(['MOB-201', 'MOB-203']);
+
+  jiraMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ baseUrl: 'https://one-atlas-glbw.atlassian.net' }),
+  });
+  userJiraMock.mockImplementation(async (url: string) => {
+    if (url.includes('/comment')) {
+      return { ok: true, status: 201, headers: { get: () => null }, json: async () => ({ id: 'c-10' }) };
+    }
+    if (url.includes('/issueLink')) {
+      return { ok: true, status: 201, headers: { get: () => null }, text: async () => '' };
+    }
+    return { ok: true, status: 201, headers: { get: () => null }, json: async () => ({ key: 'PLAT-777' }) };
+  });
+
+  const task = (await invoke('createMitigationTask', 'one', {
+    riskId: sampleRisk.id,
+    projectKey: 'PLAT',
+    summary: 'Fix PROD drift',
+  })) as { ok: boolean; issueKey: string };
+  expect(task.ok).toBe(true);
+  expect(task.issueKey).toBe('PLAT-777');
+
+  const comment = (await invoke('postRiskComment', 'one', {
+    issueKey: 'PLAT-123',
+    body: 'Risk Radar Alert',
+  })) as { ok: boolean; commentId: string };
+  expect(comment.ok).toBe(true);
+  expect(comment.commentId).toBe('c-10');
+
+  await expect(
+    invoke('saveProjectSettings', 'one', {
+      projectKey: 'PLAT',
+      ruleConfigs: [{ ruleId: 'R01', enabled: false }],
+      spaceKeys: ['PLAT', 'ARCH'],
+      repository: '../bad',
+      recompute: false,
+    }),
+  ).rejects.toThrow('Invalid Bitbucket repository format');
+
+  const saved = (await invoke('saveProjectSettings', 'one', {
+    projectKey: 'PLAT',
+    ruleConfigs: [{ ruleId: 'R01', enabled: false }],
+    spaceKeys: ['PLAT', 'ARCH'],
+    recompute: false,
+  })) as { ok: boolean };
+  expect(saved.ok).toBe(true);
+
+  const settings = (await invoke('getProjectSettings', 'one', undefined, 'PLAT')) as {
+    ruleConfigs: Array<{ ruleId: string; enabled: boolean }>;
+    mapping: { spaceKeys?: string[] } | null;
+  };
+  expect(settings.ruleConfigs).toEqual([{ ruleId: 'R01', enabled: false }]);
+  expect(settings.mapping?.spaceKeys).toEqual(['PLAT', 'ARCH']);
+});
+
+it('serves Portfolio overview, syncAllProjects, Issue risk context, and Confluence spec byline context', async () => {
+  jiraMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+    if (url.includes('/project/search')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ values: [{ key: 'PLAT', archived: false }, { key: 'MOBL', archived: false }] }),
+      };
+    }
+    if (url.includes('/serverInfo')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ baseUrl: 'https://one-atlas-glbw.atlassian.net' }),
+      };
+    }
+    if (url.includes('/search/jql')) {
+      const parsed = init?.body ? (JSON.parse(init.body) as { jql?: string }) : {};
+      if (parsed.jql?.includes('issuetype = Epic')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({
+            issues: [
+              {
+                key: 'PLAT-1',
+                fields: {
+                  summary: 'Gateway',
+                  status: { name: 'In Progress' },
+                  assignee: { accountId: 'u1', displayName: 'Mitch' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [],
+                },
+              },
+              {
+                key: 'PLAT-2',
+                fields: {
+                  summary: 'Auth',
+                  status: { name: 'In Progress' },
+                  assignee: { accountId: 'u1', displayName: 'Mitch' },
+                  updated: '2026-12-06T00:00:00Z',
+                  issuetype: { name: 'Epic' },
+                  issuelinks: [],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ issues: [] }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => [] };
+  });
+  confluenceMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ results: [] }),
+  });
+
+  // 1. Sample fallback portfolio overview
+  const sampleOverview = (await invoke('getPortfolioOverview', 'one')) as {
+    projects: Array<{ projectKey: string; source: string }>;
+    discoveredUnsyncedProjects: string[];
+  };
+  expect(sampleOverview.projects[0].projectKey).toBe('PLATFORM');
+  expect(sampleOverview.discoveredUnsyncedProjects).toContain('MOBL');
+
+  // 2. Issue panel context on sample issue (PLAT-123)
+  const issueCtx = (await invoke('getIssueRiskContext', 'one', { issueKey: 'PLAT-123', projectKey: 'PLATFORM' })) as {
+    issueKey: string;
+    relatedRisks: Array<{ id: string }>;
+    blastRadius: { directDependents: string[] } | null;
+  };
+  expect(issueCtx.issueKey).toBe('PLAT-123');
+  expect(issueCtx.relatedRisks.length).toBeGreaterThan(0);
+  expect(issueCtx.blastRadius?.directDependents).toEqual(['MOB-201', 'MOB-203']);
+
+  // 3. syncAllProjects syncs requested projects into live storage
+  const syncAll = (await invoke('syncAllProjects', 'one', { projectKeys: ['PLAT'] })) as {
+    syncedProjects: string[];
+    overview: { projects: Array<{ projectKey: string; source: string }> };
+  };
+  expect(syncAll.syncedProjects).toEqual(['PLAT']);
+  expect(syncAll.overview.projects[0]).toMatchObject({ projectKey: 'PLAT', source: 'live' });
+
+  // 4. Confluence byline context against live snapshot with stale_spec evidence
+  seedLiveSnapshot({
+    ...(sampleSnapshot as RiskSnapshot),
+    projectKey: 'PLATFORM',
+  });
+  const bylineAtRisk = (await invoke('getConfluencePageRiskContext', 'one', { contentId: '1001' })) as {
+    status: string;
+    relatedRisks: Array<{ id: string }>;
+    linkedEpics: Array<{ key: string }>;
+  };
+  expect(bylineAtRisk.status).toBe('AT_RISK');
+  expect(bylineAtRisk.relatedRisks).toHaveLength(1);
+  expect(bylineAtRisk.linkedEpics[0].key).toBe('PLAT-123');
+
+  const bylineHealthy = (await invoke('getConfluencePageRiskContext', 'one', { contentId: '99999' })) as {
+    status: string;
+  };
+  expect(bylineHealthy.status).toBe('HEALTHY');
 });

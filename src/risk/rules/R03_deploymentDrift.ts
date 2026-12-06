@@ -1,4 +1,4 @@
-import type { BitbucketDeployment, JiraEpic, Risk, RiskEvidence } from '../../types';
+import type { BitbucketDeployment, JiraEpic, JiraProjectVersion, Risk, RiskEvidence } from '../../types';
 import {
   extractProjectKey,
   getIsoNow,
@@ -12,14 +12,16 @@ export interface R03Context {
   deployments: BitbucketDeployment[];
   projectKey: string;
   projectRepoMap?: Record<string, string>;
+  projectVersions?: JiraProjectVersion[];
   siteUrl?: string;
   now?: Date;
 }
 
 export function detectDeploymentDrift(context: R03Context): Risk[] {
   const risks: Risk[] = [];
-  const { epics, deployments, projectKey, projectRepoMap, siteUrl, now } = context;
+  const { epics, deployments, projectKey, projectRepoMap, projectVersions, siteUrl, now } = context;
   const timestamp = getIsoNow(now);
+  const nowMs = (now ?? new Date()).getTime();
 
   const prodDeployments = deployments.filter(
     (d) => /^prod(uction)?$/i.test((d.environment || '').trim()) && d.status === 'SUCCESSFUL',
@@ -28,6 +30,8 @@ export function detectDeploymentDrift(context: R03Context): Risk[] {
   const eligibleEpics = epics.filter(
     (e) => !isEpicClosed(e.status) && e.fixVersions.length > 0,
   );
+
+  const flaggedEpics = new Set<string>();
 
   for (const epic of eligibleEpics) {
     const epicProjectKey = extractProjectKey(epic.key);
@@ -44,6 +48,7 @@ export function detectDeploymentDrift(context: R03Context): Risk[] {
     const deployedVersion = latestProdDeployment.version;
 
     if (versionsDiffer(jiraFixVersion, deployedVersion)) {
+      flaggedEpics.add(epic.key);
       const evidence: RiskEvidence[] = [
         {
           type: 'bitbucket_deployment',
@@ -81,6 +86,53 @@ export function detectDeploymentDrift(context: R03Context): Risk[] {
         createdAt: timestamp,
         updatedAt: timestamp,
       });
+    }
+  }
+
+  // Fallback native Jira release drift when no external deployment matched the epic.
+  if (projectVersions && projectVersions.length > 0) {
+    const versionByName = new Map(projectVersions.map((v) => [normalizeVersion(v.name), v]));
+    for (const epic of eligibleEpics) {
+      if (flaggedEpics.has(epic.key)) continue;
+      for (const fv of epic.fixVersions) {
+        const version = versionByName.get(normalizeVersion(fv));
+        if (!version) continue;
+        const releaseMs = version.releaseDate ? Date.parse(version.releaseDate) : NaN;
+        const isOverdueUnreleased = !version.released && (version.overdue === true || (!Number.isNaN(releaseMs) && releaseMs < nowMs));
+        const isReleasedWhileOpen = version.released;
+        if (!isOverdueUnreleased && !isReleasedWhileOpen) continue;
+
+        const reason = isReleasedWhileOpen
+          ? `Jira release ${version.name} is already marked Released while ${epic.key} remains ${epic.status}`
+          : `Target release ${version.name} is overdue (${version.releaseDate || 'past due'}) and still unreleased`;
+
+        risks.push({
+          id: `risk-release-drift-${epic.key}-${version.id}`,
+          projectKey,
+          title: `Release version drift: ${epic.key} (${epic.status}) vs ${version.name}`,
+          description: reason,
+          category: 'deployment_drift',
+          severity: 'high',
+          confidence: 86,
+          evidence: [
+            {
+              type: 'jira_issue',
+              id: epic.key,
+              title: epic.summary,
+              url: resolveIssueUrl(epic, siteUrl),
+              timestamp: epic.updated,
+              excerpt: `fixVersion: ${version.name} · released: ${String(version.released)} · status: ${epic.status}`,
+            },
+          ],
+          affectedEpics: [epic.key],
+          affectedProjects: [projectKey],
+          owner: epic.assignee?.accountId,
+          status: 'open',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        break;
+      }
     }
   }
 

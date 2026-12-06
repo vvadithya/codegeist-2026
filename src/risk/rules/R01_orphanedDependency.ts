@@ -46,7 +46,7 @@ export function detectOrphanedDependency(context: R01Context): Risk[] {
         type: 'graph_edge',
         id: `${edge.source.id}-${edge.target.id}`,
         title: `${edge.source.id} ${edge.relationship} ${edge.target.id}`,
-        url: 'https://api.atlassian.com/ex/graphql',
+        url: resolveIssueUrl(dependentEpic, siteUrl),
         timestamp: edge.createdAt,
         excerpt: `Cross-project dependency: ${dependent.id} → ${dependency.id} (${edge.relationship})`,
       },

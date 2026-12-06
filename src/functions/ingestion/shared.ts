@@ -1,10 +1,13 @@
-import { storage, type APIResponse } from '@forge/api';
+import type { APIResponse } from '@forge/api';
+import { kvs } from '@forge/kvs';
 
 export type CacheSource =
   | 'jira-epics'
   | 'confluence-pages'
   | 'bitbucket-deployments'
-  | 'graph-edges';
+  | 'graph-edges'
+  | 'twg-context'
+  | 'project-versions';
 
 export interface SourceFetchResult<T> {
   available: boolean;
@@ -47,7 +50,7 @@ export function cacheKeyFor(source: CacheSource, projectKey: string): string {
 
 export async function getCachedSource<T>(source: CacheSource, projectKey: string): Promise<T | null> {
   try {
-    const value = (await storage.get(cacheKeyFor(source, projectKey))) as T | undefined;
+    const value = (await kvs.get(cacheKeyFor(source, projectKey))) as T | undefined;
     return value ?? null;
   } catch (error) {
     console.error(`Failed to read cache ${source} for ${projectKey}:`, error);
@@ -60,7 +63,7 @@ export async function setCachedSource<T extends string | number | boolean | Reco
   projectKey: string,
   value: T,
 ): Promise<void> {
-  await storage.set(cacheKeyFor(source, projectKey), value);
+  await kvs.set(cacheKeyFor(source, projectKey), value);
 }
 
 export async function invalidateProjectCaches(
@@ -68,12 +71,12 @@ export async function invalidateProjectCaches(
   sources: CacheSource[] = ['jira-epics', 'confluence-pages', 'bitbucket-deployments', 'graph-edges'],
 ): Promise<void> {
   const normalized = normalizeProjectKey(projectKey);
-  await Promise.all(sources.map((source) => storage.delete(cacheKeyFor(source, normalized))));
+  await Promise.all(sources.map((source) => kvs.delete(cacheKeyFor(source, normalized))));
 }
 
 export async function isEventProcessed(dedupeKey: string, nowMs = Date.now()): Promise<boolean> {
   try {
-    const record = (await storage.get(dedupeKey)) as DedupeRecord | string | undefined;
+    const record = (await kvs.get(dedupeKey)) as DedupeRecord | string | undefined;
     if (!record) return false;
     if (typeof record === 'string') return true;
     return typeof record.expiresAt === 'number' && record.expiresAt > nowMs;
@@ -92,7 +95,7 @@ export async function markEventProcessed(
     processedAt: new Date(nowMs).toISOString(),
     expiresAt: nowMs + ttlMs,
   };
-  await storage.set(dedupeKey, record as unknown as Record<string, unknown>);
+  await kvs.set(dedupeKey, record as unknown as Record<string, unknown>);
 }
 
 export async function fetchWithRetry(

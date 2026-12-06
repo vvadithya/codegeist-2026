@@ -11,6 +11,7 @@ All architecture specs, competition strategy notes, submission materials, and te
 - [Submission Write-Up](submission/demo-writeup.md) — Devpost submission write-up, architecture overview, and judge setup guide.
 
 ## Codegeist 2026 Strategy
+- [Winning Master Strategy & Roadmap](../resources/winning-plan/00-master-strategy.md) — 6-pillar Codegeist 2026 winning strategy, gap audit, technical blueprint, and execution schedule.
 - [Official Rules & Constraints](competition/rules.txt) — Judging criteria, deliverables, and technical rules.
 - [Payout & Track Strategy](competition/payout-and-tracks.md) — Main category and stackable bonus track strategy.
 - [Ideas Matrix](competition/ideas-matrix.md) — Concept scoring and selection rationale.

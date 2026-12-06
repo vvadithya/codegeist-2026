@@ -69,7 +69,7 @@ export function detectUntestedIntegration(context: R08Context): Risk[] {
         type: 'graph_edge',
         id: `${edge.source.id}-${edge.target.id}`,
         title: `${edge.source.id} ${edge.relationship} ${edge.target.id} (cross-project)`,
-        url: 'https://api.atlassian.com/ex/graphql',
+        url: resolveIssueUrl(sourceEpic, siteUrl),
         timestamp: edge.createdAt,
         excerpt: `Cross-project dependency: ${edge.source.projectKey}:${edge.source.id} → ${edge.target.projectKey}:${edge.target.id} (${edge.relationship})`,
       },

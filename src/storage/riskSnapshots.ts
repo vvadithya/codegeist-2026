@@ -1,9 +1,36 @@
-import { storage } from '@forge/api';
-import type { RiskSnapshot } from '../types';
+import { kvs } from '@forge/kvs';
+import type { ReadinessHistoryPoint, RiskSnapshot } from '../types';
 
 const ENTITY_KEY = 'risk-snapshots';
 const INDEX_BY_PROJECT = 'by-project';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HISTORY_MAX_POINTS = 14;
+
+function historyKey(projectKey: string): string {
+  return `history:${normalizeProjectKey(projectKey)}`;
+}
+
+export async function getReadinessHistory(projectKey: string): Promise<ReadinessHistoryPoint[]> {
+  try {
+    const raw = (await kvs.get(historyKey(projectKey))) as ReadinessHistoryPoint[] | undefined;
+    return Array.isArray(raw) ? raw : [];
+  } catch (error) {
+    console.error(`Failed to read readiness history for ${projectKey}:`, error);
+    return [];
+  }
+}
+
+export async function appendReadinessHistory(
+  projectKey: string,
+  point: ReadinessHistoryPoint,
+): Promise<ReadinessHistoryPoint[]> {
+  const current = await getReadinessHistory(projectKey);
+  const next = [...current.filter((p) => p.computedAt !== point.computedAt), point]
+    .sort((a, b) => Date.parse(a.computedAt) - Date.parse(b.computedAt))
+    .slice(-HISTORY_MAX_POINTS);
+  await kvs.set(historyKey(projectKey), next);
+  return next;
+}
 
 function normalizeProjectKey(projectKey: string): string {
   return projectKey.trim().toUpperCase();
@@ -12,7 +39,7 @@ function normalizeProjectKey(projectKey: string): string {
 export async function getRiskSnapshot(projectKey: string): Promise<RiskSnapshot | null> {
   try {
     const key = normalizeProjectKey(projectKey);
-    const entity = storage.entity<RiskSnapshot>(ENTITY_KEY);
+    const entity = kvs.entity<RiskSnapshot>(ENTITY_KEY);
     const result = await entity.get(key);
     return result ?? null;
   } catch (error) {
@@ -24,7 +51,7 @@ export async function getRiskSnapshot(projectKey: string): Promise<RiskSnapshot 
 export async function setRiskSnapshot(snapshot: RiskSnapshot): Promise<void> {
   try {
     const key = normalizeProjectKey(snapshot.projectKey);
-    const entity = storage.entity<RiskSnapshot>(ENTITY_KEY);
+    const entity = kvs.entity<RiskSnapshot>(ENTITY_KEY);
     await entity.set(key, { ...snapshot, projectKey: key });
   } catch (error) {
     console.error(`Failed to set risk snapshot for ${snapshot.projectKey}:`, error);
@@ -35,7 +62,7 @@ export async function setRiskSnapshot(snapshot: RiskSnapshot): Promise<void> {
 export async function deleteRiskSnapshot(projectKey: string): Promise<void> {
   try {
     const key = normalizeProjectKey(projectKey);
-    const entity = storage.entity<RiskSnapshot>(ENTITY_KEY);
+    const entity = kvs.entity<RiskSnapshot>(ENTITY_KEY);
     await entity.delete(key);
   } catch (error) {
     console.error(`Failed to delete risk snapshot for ${projectKey}:`, error);
@@ -45,7 +72,7 @@ export async function deleteRiskSnapshot(projectKey: string): Promise<void> {
 
 export async function getAllRiskSnapshots(): Promise<RiskSnapshot[]> {
   try {
-    const query = storage.entity<RiskSnapshot>(ENTITY_KEY).query().index(INDEX_BY_PROJECT);
+    const query = kvs.entity<RiskSnapshot>(ENTITY_KEY).query().index(INDEX_BY_PROJECT);
     const snapshots: RiskSnapshot[] = [];
     let cursor: string | undefined;
 

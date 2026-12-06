@@ -7,13 +7,17 @@ import type {
   ConfluencePage,
   GraphDependencyEdge,
   JiraEpic,
+  JiraProjectVersion,
   Risk,
   RiskCategory,
   RiskSeverity,
   RiskSnapshot,
   RiskSummary,
   RuleConfig,
+  TeamworkGraphContext,
+  TeamworkGraphSummary,
 } from '../types';
+import { computeReleaseReadiness } from './readiness';
 import {
   type CommitOwnershipSignal,
   type IntegrationTestSignals,
@@ -24,6 +28,7 @@ import {
   detectScopeCreep,
   detectSinglePointOfFailure,
   detectStaleSpec,
+  detectTeamOwnershipGap,
   detectUntestedIntegration,
 } from './rules';
 
@@ -47,6 +52,8 @@ export interface RiskContext {
   sourceAvailability?: SourceAvailability;
   projectRepoMap?: Record<string, string>;
   projectSpaceMap?: Record<string, string[]>;
+  projectVersions?: JiraProjectVersion[];
+  teamworkGraph?: TeamworkGraphContext;
   commitOwnership?: Record<string, CommitOwnershipSignal>;
   integrationTestSignals?: IntegrationTestSignals;
 }
@@ -105,6 +112,7 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
           deployments: context.deployments,
           projectKey: context.projectKey,
           projectRepoMap: context.projectRepoMap,
+          projectVersions: context.projectVersions,
           siteUrl: context.siteUrl,
           now,
         }),
@@ -119,7 +127,9 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
           projectKey: context.projectKey,
           projectRepoMap: context.projectRepoMap,
           projectSpaceMap: context.projectSpaceMap,
+          projectVersions: context.projectVersions,
           confluenceAvailable,
+          siteUrl: context.siteUrl,
           now,
         }),
     },
@@ -168,6 +178,19 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
           now,
         }),
     },
+    {
+      id: 'R09',
+      run: () =>
+        detectTeamOwnershipGap({
+          epics: context.epics,
+          pages: context.pages,
+          graphEdges: context.graphEdges,
+          projectKey: context.projectKey,
+          teamworkGraph: context.teamworkGraph,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
   ];
 
   const allRisks: Risk[] = [];
@@ -208,12 +231,44 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
   });
 
   const summary = computeSummary(allRisks, context.previousSnapshot ?? undefined);
+  const readiness = computeReleaseReadiness(allRisks, context.previousSnapshot?.readiness?.score);
+  const teamworkGraph = summarizeTeamworkGraph(context.teamworkGraph);
 
   return {
     projectKey: context.projectKey,
     computedAt,
     risks: allRisks,
     summary,
+    readiness,
+    ...(teamworkGraph ? { teamworkGraph } : {}),
+  };
+}
+
+function summarizeTeamworkGraph(twg?: TeamworkGraphContext): TeamworkGraphSummary | undefined {
+  if (!twg) return undefined;
+  const teamById = new Map<string, { teamId: string; displayName: string; spaceKeys: Set<string> }>();
+  for (const [spaceKey, teams] of Object.entries(twg.teamsBySpace)) {
+    for (const team of teams) {
+      const existing = teamById.get(team.teamId) ?? {
+        teamId: team.teamId,
+        displayName: team.displayName,
+        spaceKeys: new Set<string>(),
+      };
+      existing.spaceKeys.add(spaceKey);
+      teamById.set(team.teamId, existing);
+    }
+  }
+  return {
+    available: twg.available,
+    queriedAt: twg.queriedAt,
+    teams: Array.from(teamById.values()).map((t) => ({
+      teamId: t.teamId,
+      displayName: t.displayName,
+      spaceKeys: Array.from(t.spaceKeys).sort(),
+    })),
+    linkedPullRequestsCount: twg.linkedPullRequests.length,
+    linkedDeploymentsCount: twg.linkedDeployments.length,
+    pageOwnersResolved: Object.keys(twg.pageOwners).length,
   };
 }
 
@@ -235,6 +290,7 @@ function computeSummary(risks: Risk[], previousSnapshot?: RiskSnapshot): RiskSum
     blocked_critical_path: 0,
     scope_creep: 0,
     untested_integration: 0,
+    team_ownership_gap: 0,
   };
 
   for (const risk of risks) {

@@ -2,13 +2,16 @@
  * @fileoverview Authenticated Jira, Confluence, and optional Bitbucket ingestion pipeline.
  * Discovers the active tenant base URL dynamically and normalizes source payloads for the risk engine.
  */
-import api, { route, storage } from '@forge/api';
+import api, { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import { getConfiguredProjects, getProjectMappings, type ProjectMapping } from '../../storage/riskConfig';
 import type {
   BitbucketDeployment,
   ConfluencePage,
   GraphDependencyEdge,
   JiraEpic,
+  JiraProjectVersion,
+  TeamworkGraphContext,
 } from '../../types/ingestion';
 import {
   fetchWithRetry,
@@ -20,15 +23,23 @@ import {
   setCachedSource,
   type SourceFetchResult,
 } from './shared';
+import { emptyTeamworkGraphContext, fetchTeamworkGraphContext } from './teamworkGraph';
 
 export const DEFAULT_SITE_URL = 'https://your-site.atlassian.net';
 export const SITE_URL_STORAGE_KEY = 'config:site-url';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ProjectSyncAvailability {
   jira: boolean;
   confluence: boolean;
   bitbucket: boolean;
   graph: boolean;
+  teamworkGraph?: boolean;
+}
+
+export interface ProjectSyncOptions {
+  useUserContext?: boolean;
+  cloudId?: string;
 }
 
 export interface ProjectSyncResult {
@@ -38,11 +49,14 @@ export interface ProjectSyncResult {
   pages: ConfluencePage[];
   deployments: BitbucketDeployment[];
   graphEdges: GraphDependencyEdge[];
+  projectVersions: JiraProjectVersion[];
+  teamworkGraph: TeamworkGraphContext;
   availability: ProjectSyncAvailability;
   errors: Record<string, string>;
 }
 
 interface RawJiraIssue {
+  id?: string;
   key: string;
   fields?: {
     summary?: string;
@@ -53,6 +67,7 @@ interface RawJiraIssue {
     created?: string;
     labels?: string[];
     issuetype?: { name?: string };
+    parent?: { key?: string };
     issuelinks?: Array<{
       type?: { name?: string; inward?: string; outward?: string };
       inwardIssue?: { key?: string };
@@ -76,10 +91,33 @@ interface RawConfluencePage {
   _links?: { webui?: string };
 }
 
+export async function discoverJiraProjects(): Promise<string[]> {
+  const configured = await getConfiguredProjects();
+  try {
+    const response = await fetchWithRetry(
+      () =>
+        api.asApp().requestJira(route`/rest/api/3/project/search?maxResults=50`, {
+          headers: { Accept: 'application/json' },
+        }),
+      'Jira project discovery',
+      1,
+    );
+    if (!response.ok) return configured;
+    const data = (await response.json()) as { values?: Array<{ key?: string; archived?: boolean }> };
+    const discovered = (data.values || [])
+      .filter((p) => !p.archived && typeof p.key === 'string' && isValidProjectKey(p.key))
+      .map((p) => normalizeProjectKey(p.key!));
+    if (discovered.length === 0) return configured;
+    return Array.from(new Set([...discovered, ...configured]));
+  } catch {
+    return configured;
+  }
+}
+
 export async function handler(): Promise<void> {
   try {
     console.log('Starting scheduled full sync...');
-    const projects = await getConfiguredProjects();
+    const projects = await discoverJiraProjects();
     for (const projectKey of projects) {
       try {
         const result = await syncProject(projectKey);
@@ -96,22 +134,30 @@ export async function handler(): Promise<void> {
   }
 }
 
-export async function syncProject(projectKeyInput: string): Promise<ProjectSyncResult> {
+export async function syncProject(
+  projectKeyInput: string,
+  options: ProjectSyncOptions = {},
+): Promise<ProjectSyncResult> {
   const projectKey = normalizeProjectKey(projectKeyInput);
   const mappings = await getProjectMappings();
   const projectMapping = mappings.find((m) => normalizeProjectKey(m.projectKey) === projectKey);
 
   const baseUrl = await fetchSiteBaseUrl();
-  await storage.set(SITE_URL_STORAGE_KEY, baseUrl);
+  await kvs.set(SITE_URL_STORAGE_KEY, baseUrl);
 
   const errors: Record<string, string> = {};
-  const jiraResult = await fetchJiraProjectData(projectKey, baseUrl);
+  const [jiraResult, projectVersions, jiraProjectId] = await Promise.all([
+    fetchJiraProjectData(projectKey, baseUrl),
+    fetchJiraProjectVersions(projectKey),
+    fetchJiraProjectId(projectKey),
+  ]);
   if (!jiraResult.available && jiraResult.error) {
     errors.jira = jiraResult.error;
   }
 
+  const confluenceSpaceIds: Record<string, string> = {};
   const [confluenceResult, bitbucketResult] = await Promise.all([
-    fetchConfluencePages(projectKey, baseUrl, projectMapping),
+    fetchConfluencePages(projectKey, baseUrl, projectMapping, confluenceSpaceIds),
     fetchBitbucketDeployments(projectMapping),
   ]);
 
@@ -122,18 +168,44 @@ export async function syncProject(projectKeyInput: string): Promise<ProjectSyncR
     errors.bitbucket = bitbucketResult.error;
   }
 
+  let teamworkGraph = emptyTeamworkGraphContext(false);
+  try {
+    teamworkGraph = await fetchTeamworkGraphContext({
+      projectKey,
+      cloudId: options.cloudId,
+      jiraProjectId,
+      confluenceSpaceIds,
+      epics: jiraResult.data.epics,
+      pages: confluenceResult.data,
+      useUserContext: options.useUserContext,
+    });
+  } catch (error) {
+    console.warn(`Teamwork Graph enrichment failed for ${projectKey}:`, error);
+  }
+
+  // Merge Teamwork Graph linked deployments with any configured Bitbucket deployments.
+  const mergedDeployments = [...bitbucketResult.data];
+  const seenDeployIds = new Set(mergedDeployments.map((d) => d.id));
+  for (const dep of teamworkGraph.linkedDeployments) {
+    if (!seenDeployIds.has(dep.id)) {
+      seenDeployIds.add(dep.id);
+      mergedDeployments.push(dep);
+    }
+  }
+
   const allGraphEdges = [...jiraResult.data.graphEdges];
   const writes: Array<Promise<void>> = [];
 
   if (jiraResult.available) {
     writes.push(setCachedSource('jira-epics', projectKey, jiraResult.data.epics));
     writes.push(setCachedSource('graph-edges', projectKey, allGraphEdges));
+    writes.push(setCachedSource('project-versions', projectKey, projectVersions));
   }
   if (confluenceResult.available) {
     writes.push(setCachedSource('confluence-pages', projectKey, confluenceResult.data));
   }
-  if (bitbucketResult.available) {
-    writes.push(setCachedSource('bitbucket-deployments', projectKey, bitbucketResult.data));
+  if (bitbucketResult.available || teamworkGraph.linkedDeployments.length > 0) {
+    writes.push(setCachedSource('bitbucket-deployments', projectKey, mergedDeployments));
   }
   await Promise.all(writes);
 
@@ -142,13 +214,16 @@ export async function syncProject(projectKeyInput: string): Promise<ProjectSyncR
     baseUrl,
     epics: jiraResult.data.epics,
     pages: confluenceResult.data,
-    deployments: bitbucketResult.data,
+    deployments: mergedDeployments,
     graphEdges: allGraphEdges,
+    projectVersions,
+    teamworkGraph,
     availability: {
       jira: jiraResult.available,
       confluence: confluenceResult.available,
-      bitbucket: bitbucketResult.available,
+      bitbucket: bitbucketResult.available || teamworkGraph.linkedDeployments.length > 0,
       graph: jiraResult.available,
+      teamworkGraph: teamworkGraph.available,
     },
     errors,
   };
@@ -226,40 +301,54 @@ export async function fetchJiraProjectData(
     }
 
     const issueKeys = seenKeys;
-    const linkedKeysToHydrate = new Set<string>();
     const graphEdges: GraphDependencyEdge[] = [];
     const seenEdgeIds = new Set<string>();
 
-    for (const issue of issues) {
-      for (const link of issue.fields?.issuelinks || []) {
-        const edge = mapIssueLinkToEdge(issue.key, link, issue.fields?.updated);
-        if (!edge) continue;
+    const collectIssueEdges = (batch: RawJiraIssue[]): Set<string> => {
+      const nextHopKeys = new Set<string>();
+      for (const issue of batch) {
+        for (const link of issue.fields?.issuelinks || []) {
+          const edge = mapIssueLinkToEdge(issue.key, link, issue.fields?.updated);
+          if (!edge) continue;
 
-        const edgeId = `${edge.source.id}->${edge.target.id}:${edge.relationship}`;
-        if (!seenEdgeIds.has(edgeId)) {
-          seenEdgeIds.add(edgeId);
-          graphEdges.push(edge);
-        }
+          const edgeId = `${edge.source.id}->${edge.target.id}:${edge.relationship}`;
+          if (!seenEdgeIds.has(edgeId)) {
+            seenEdgeIds.add(edgeId);
+            graphEdges.push(edge);
+          }
 
-        if (!issueKeys.has(edge.source.id) && isValidIssueKey(edge.source.id)) {
-          linkedKeysToHydrate.add(edge.source.id);
-        }
-        if (!issueKeys.has(edge.target.id) && isValidIssueKey(edge.target.id)) {
-          linkedKeysToHydrate.add(edge.target.id);
+          if (!issueKeys.has(edge.source.id) && isValidIssueKey(edge.source.id)) {
+            nextHopKeys.add(edge.source.id);
+          }
+          if (!issueKeys.has(edge.target.id) && isValidIssueKey(edge.target.id)) {
+            nextHopKeys.add(edge.target.id);
+          }
         }
       }
-    }
+      return nextHopKeys;
+    };
 
-    if (linkedKeysToHydrate.size > 0) {
-      const keysList = Array.from(linkedKeysToHydrate).slice(0, 50).join(', ');
-      const hydrated = await searchJiraIssues(`key in (${keysList})`, 50);
+    // Hydrate cross-project dependency links up to 3 hops (capped at 100 hydrated issues).
+    let pendingKeys = collectIssueEdges(issues);
+    let hydratedTotal = 0;
+    for (let hop = 0; hop < 3 && pendingKeys.size > 0 && hydratedTotal < 100; hop++) {
+      const batchKeys = Array.from(pendingKeys).slice(0, 50);
+      const hydrated = await searchJiraIssues(`key in (${batchKeys.join(', ')})`, 50);
+      const newlyAdded: RawJiraIssue[] = [];
       for (const item of hydrated) {
         if (!issueKeys.has(item.key)) {
           issues.push(item);
           issueKeys.add(item.key);
+          newlyAdded.push(item);
+          hydratedTotal++;
         }
       }
+      if (newlyAdded.length === 0) break;
+      pendingKeys = collectIssueEdges(newlyAdded);
     }
+
+    // Compute live R07 scope-creep child-issue telemetry in a single batched query for active Epics.
+    const scopeTelemetryByEpic = await fetchEpicScopeTelemetry(issues);
 
     // Check Jira remote links for Confluence pages linked to project issues (capped to limit API calls).
     const projectIssues = issues.filter((i) => i.key.startsWith(`${projectKey}-`)).slice(0, 15);
@@ -276,7 +365,7 @@ export async function fetchJiraProjectData(
       }),
     );
 
-    const epics = issues.map((issue) => normalizeJiraIssue(issue, baseUrl));
+    const epics = issues.map((issue) => normalizeJiraIssue(issue, baseUrl, scopeTelemetryByEpic.get(issue.key)));
     return { available: true, data: { epics, graphEdges } };
   } catch (error) {
     return {
@@ -299,6 +388,7 @@ async function searchJiraIssues(jql: string, maxTotal = 100): Promise<RawJiraIss
     'created',
     'labels',
     'issuetype',
+    'parent',
     'issuelinks',
   ];
 
@@ -382,6 +472,7 @@ export async function fetchConfluencePages(
   projectKey: string,
   baseUrl: string,
   mapping?: ProjectMapping,
+  spaceIdsOut?: Record<string, string>,
 ): Promise<SourceFetchResult<ConfluencePage[]>> {
   try {
     const spacesResponse = await fetchWithRetry(
@@ -419,6 +510,9 @@ export async function fetchConfluencePages(
 
     const pages: ConfluencePage[] = [];
     for (const space of targetSpaces) {
+      if (spaceIdsOut) {
+        spaceIdsOut[space.key.toUpperCase()] = space.id;
+      }
       const pagesResponse = await fetchWithRetry(
         () =>
           api.asApp().requestConfluence(route`/wiki/api/v2/spaces/${space.id}/pages?limit=50`, {
@@ -568,7 +662,11 @@ function normalizeDeploymentStatus(status?: string): BitbucketDeployment['status
   return 'IN_PROGRESS';
 }
 
-function normalizeJiraIssue(issue: RawJiraIssue, baseUrl: string): JiraEpic {
+function normalizeJiraIssue(
+  issue: RawJiraIssue,
+  baseUrl: string,
+  scopeFields?: Record<string, unknown>,
+): JiraEpic {
   const fields = issue.fields || {};
   return {
     key: issue.key,
@@ -586,8 +684,118 @@ function normalizeJiraIssue(issue: RawJiraIssue, baseUrl: string): JiraEpic {
     labels: fields.labels || [],
     issueType: fields.issuetype?.name,
     url: `${baseUrl}/browse/${issue.key}`,
-    customFields: {},
+    customFields: {
+      ...(issue.id ? { issueId: issue.id } : {}),
+      ...(scopeFields || {}),
+    },
   };
+}
+
+async function fetchJiraProjectId(projectKey: string): Promise<string | undefined> {
+  if (!isValidProjectKey(projectKey)) return undefined;
+  try {
+    const response = await fetchWithRetry(
+      () =>
+        api.asApp().requestJira(route`/rest/api/3/project/${projectKey}`, {
+          headers: { Accept: 'application/json' },
+        }),
+      `Jira project ${projectKey}`,
+      1,
+    );
+    if (!response.ok) return undefined;
+    const data = (await response.json()) as { id?: string };
+    return data.id ? String(data.id) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function fetchJiraProjectVersions(projectKey: string): Promise<JiraProjectVersion[]> {
+  if (!isValidProjectKey(projectKey)) return [];
+  try {
+    const response = await fetchWithRetry(
+      () =>
+        api.asApp().requestJira(route`/rest/api/3/project/${projectKey}/versions`, {
+          headers: { Accept: 'application/json' },
+        }),
+      `Jira versions ${projectKey}`,
+      1,
+    );
+    if (!response.ok) return [];
+    const data = (await response.json()) as Array<{
+      id?: string;
+      name?: string;
+      released?: boolean;
+      overdue?: boolean;
+      releaseDate?: string;
+    }>;
+    if (!Array.isArray(data)) return [];
+    return data
+      .filter((v) => Boolean(v.id && v.name))
+      .map((v) => ({
+        id: String(v.id),
+        name: String(v.name),
+        released: Boolean(v.released),
+        ...(typeof v.overdue === 'boolean' ? { overdue: v.overdue } : {}),
+        ...(v.releaseDate ? { releaseDate: v.releaseDate } : {}),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchEpicScopeTelemetry(
+  issues: RawJiraIssue[],
+): Promise<Map<string, Record<string, unknown>>> {
+  const telemetry = new Map<string, Record<string, unknown>>();
+  const activeEpicKeys = issues
+    .filter((issue) => {
+      const status = (issue.fields?.status?.name || '').toLowerCase();
+      const type = (issue.fields?.issuetype?.name || '').toLowerCase();
+      return type === 'epic' && status !== 'done' && status !== 'closed';
+    })
+    .slice(0, 20)
+    .map((issue) => issue.key)
+    .filter(isValidIssueKey);
+
+  if (activeEpicKeys.length === 0) return telemetry;
+
+  try {
+    const children = await searchJiraIssues(`parent in (${activeEpicKeys.join(', ')}) ORDER BY created DESC`, 100);
+    const cutoffMs = Date.now() - 14 * DAY_MS;
+    const byParent = new Map<string, RawJiraIssue[]>();
+    for (const child of children) {
+      const parentKey = child.fields?.parent?.key;
+      if (!parentKey) continue;
+      const list = byParent.get(parentKey) || [];
+      list.push(child);
+      byParent.set(parentKey, list);
+    }
+
+    for (const [epicKey, list] of byParent.entries()) {
+      const baseline = list.filter((c) => {
+        const createdMs = Date.parse(c.fields?.created || '');
+        return !Number.isNaN(createdMs) && createdMs < cutoffMs;
+      });
+      const baselineAssignees = new Set(
+        baseline.map((c) => c.fields?.assignee?.accountId).filter(Boolean),
+      );
+      const recentAssignees = new Set(
+        list.map((c) => c.fields?.assignee?.accountId).filter(Boolean),
+      );
+      telemetry.set(epicKey, {
+        recentIssueCount: list.length,
+        baselineIssueCount: baseline.length,
+        baselineAssigneeCount: baselineAssignees.size,
+        recentAssigneeCount: recentAssignees.size,
+        addedAssignees: Math.max(0, recentAssignees.size - baselineAssignees.size),
+      });
+    }
+  } catch {
+    return telemetry;
+  }
+
+  return telemetry;
 }
 
 function mapIssueLinkToEdge(

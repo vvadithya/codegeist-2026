@@ -1,4 +1,4 @@
-import { storage } from '@forge/api';
+import { kvs } from '@forge/kvs';
 import type { GlobalSettings, RuleConfig } from '../types';
 
 const CONFIG_KEY = 'risk-config';
@@ -27,7 +27,7 @@ function normalizeProjectKey(projectKey: string): string {
 export async function getProjectRuleConfig(projectKey: string): Promise<RuleConfig[]> {
   try {
     const key = `${CONFIG_KEY}:${normalizeProjectKey(projectKey)}`;
-    const result = (await storage.get(key)) as RuleConfig[] | undefined;
+    const result = (await kvs.get(key)) as RuleConfig[] | undefined;
     return Array.isArray(result) ? result : [];
   } catch (error) {
     console.error(`Failed to get rule config for ${projectKey}:`, error);
@@ -38,7 +38,7 @@ export async function getProjectRuleConfig(projectKey: string): Promise<RuleConf
 export async function setProjectRuleConfig(projectKey: string, configs: RuleConfig[]): Promise<void> {
   try {
     const key = `${CONFIG_KEY}:${normalizeProjectKey(projectKey)}`;
-    await storage.set(key, configs);
+    await kvs.set(key, configs);
   } catch (error) {
     console.error(`Failed to set rule config for ${projectKey}:`, error);
     throw error;
@@ -47,7 +47,7 @@ export async function setProjectRuleConfig(projectKey: string, configs: RuleConf
 
 export async function getGlobalSettings(): Promise<GlobalSettings> {
   try {
-    const result = (await storage.get(GLOBAL_SETTINGS_KEY)) as Partial<GlobalSettings> | undefined;
+    const result = (await kvs.get(GLOBAL_SETTINGS_KEY)) as Partial<GlobalSettings> | undefined;
     if (!result || typeof result !== 'object') {
       return { ...DEFAULT_GLOBAL_SETTINGS };
     }
@@ -66,7 +66,7 @@ export async function getGlobalSettings(): Promise<GlobalSettings> {
 
 export async function setGlobalSettings(settings: GlobalSettings): Promise<void> {
   try {
-    await storage.set(GLOBAL_SETTINGS_KEY, settings);
+    await kvs.set(GLOBAL_SETTINGS_KEY, settings);
   } catch (error) {
     console.error('Failed to set global settings:', error);
     throw error;
@@ -75,7 +75,7 @@ export async function setGlobalSettings(settings: GlobalSettings): Promise<void>
 
 export async function getProjectMappings(): Promise<ProjectMapping[]> {
   try {
-    const result = (await storage.get(PROJECT_MAPPINGS_KEY)) as ProjectMapping[] | undefined;
+    const result = (await kvs.get(PROJECT_MAPPINGS_KEY)) as ProjectMapping[] | undefined;
     return Array.isArray(result) ? result : [];
   } catch (error) {
     console.error('Failed to get project mappings:', error);
@@ -90,7 +90,7 @@ export async function setProjectMappings(mappings: ProjectMapping[]): Promise<vo
       spaceKeys: mapping.spaceKeys?.map((s) => s.trim()).filter(Boolean),
       repository: mapping.repository?.trim() || undefined,
     }));
-    await storage.set(PROJECT_MAPPINGS_KEY, normalized);
+    await kvs.set(PROJECT_MAPPINGS_KEY, normalized);
   } catch (error) {
     console.error('Failed to set project mappings:', error);
     throw error;
@@ -99,7 +99,7 @@ export async function setProjectMappings(mappings: ProjectMapping[]): Promise<vo
 
 export async function getConfiguredProjects(): Promise<string[]> {
   try {
-    const result = (await storage.get(CONFIGURED_PROJECTS_KEY)) as string[] | undefined;
+    const result = (await kvs.get(CONFIGURED_PROJECTS_KEY)) as string[] | undefined;
     if (Array.isArray(result) && result.length > 0) {
       return result.map(normalizeProjectKey).filter(Boolean);
     }
@@ -113,7 +113,7 @@ export async function getConfiguredProjects(): Promise<string[]> {
 export async function setConfiguredProjects(projectKeys: string[]): Promise<void> {
   try {
     const unique = Array.from(new Set(projectKeys.map(normalizeProjectKey).filter(Boolean)));
-    await storage.set(CONFIGURED_PROJECTS_KEY, unique);
+    await kvs.set(CONFIGURED_PROJECTS_KEY, unique);
   } catch (error) {
     console.error('Failed to set configured projects:', error);
     throw error;

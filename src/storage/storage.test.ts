@@ -12,9 +12,11 @@ import {
   setProjectRuleConfig,
 } from './riskConfig';
 import {
+  appendReadinessHistory,
   cleanupStaleSnapshots,
   deleteRiskSnapshot,
   getAllRiskSnapshots,
+  getReadinessHistory,
   getRiskSnapshot,
   setRiskSnapshot,
 } from './riskSnapshots';
@@ -40,8 +42,8 @@ function getEntityMap(name: string) {
   return map;
 }
 
-vi.mock('@forge/api', () => ({
-  storage: {
+vi.mock('@forge/kvs', () => ({
+  kvs: {
     get: async (key: string) => kvRecords.get(key),
     set: async (key: string, value: unknown) => {
       kvRecords.set(key, value);
@@ -104,6 +106,7 @@ function makeSnapshot(projectKey: string, total = 1): RiskSnapshot {
         blocked_critical_path: 0,
         scope_creep: 0,
         untested_integration: 0,
+        team_ownership_gap: 0,
       },
       trend: 'stable',
     },
@@ -141,6 +144,26 @@ describe('riskSnapshots storage', () => {
     expect(deleted).toEqual(['OLD']);
     expect(await getRiskSnapshot('OLD')).toBeNull();
     expect(await getRiskSnapshot('NEW')).not.toBeNull();
+  });
+
+  it('persists rolling 14-point readiness history chronologically', async () => {
+    for (let day = 1; day <= 16; day++) {
+      const iso = `2026-12-${String(day).padStart(2, '0')}T00:00:00.000Z`;
+      await appendReadinessHistory('plat', {
+        computedAt: iso,
+        readinessScore: 50 + day,
+        verdict: day >= 10 ? 'CAUTION' : 'HOLD',
+        total: 3,
+        critical: 0,
+        high: 1,
+        medium: 2,
+        low: 0,
+      });
+    }
+    const history = await getReadinessHistory('PLAT');
+    expect(history).toHaveLength(14);
+    expect(history[0].computedAt).toBe('2026-12-03T00:00:00.000Z');
+    expect(history[13].computedAt).toBe('2026-12-16T00:00:00.000Z');
   });
 });
 
