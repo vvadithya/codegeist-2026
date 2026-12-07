@@ -18,7 +18,9 @@ vi.mock('@forge/react', () => {
   type Option = { value: string; label: string };
 
   return {
-    BarChart: ({ title }: { title?: string }) => <div data-testid="bar-chart">{title}</div>,
+    BarChart: ({ title, colorPalette }: { title?: string; colorPalette?: unknown }) => (
+      <div data-testid="bar-chart" data-palette={JSON.stringify(colorPalette)}>{title}</div>
+    ),
     Box: ({ children }: Children) => <section>{children}</section>,
     Button: ({ children, onClick, isDisabled }: Children & {
       onClick?: () => void; isDisabled?: boolean;
@@ -134,6 +136,13 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     await screen.findByText('Cross-Project Risk Radar — Portfolio');
     expect(screen.getByText('67/100')).toBeDefined();
     expect(screen.getByTestId('bar-chart')).toBeDefined();
+    expect(screen.getByTestId('bar-chart').getAttribute('data-palette')).toBe(
+      JSON.stringify([
+        { key: 'HOLD', value: '#E2483D' },
+        { key: 'CAUTION', value: '#E2A100' },
+        { key: 'SHIP', value: '#22A06B' },
+      ]),
+    );
     expect(screen.getByTestId('dynamic-table').textContent).toContain('(2)');
     expect(screen.getByText(/SECOPS/)).toBeDefined();
 

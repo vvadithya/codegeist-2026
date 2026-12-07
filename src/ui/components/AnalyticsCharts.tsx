@@ -13,6 +13,12 @@ import {
 import type { DashboardSnapshot } from '../../resolvers/dashboardResolver';
 import { computeReleaseReadiness } from '../../risk/readiness';
 import type { ReadinessHistoryPoint, RiskCategory, RiskSeverity } from '../../types';
+import {
+  CATEGORY_CHART_PALETTE,
+  SEVERITY_CHART_PALETTE,
+  TREND_CHART_PALETTE,
+  VERDICT_LOZENGE_APPEARANCE,
+} from './chartColors';
 
 const cardStyle = xcss({
   borderColor: 'color.border',
@@ -98,7 +104,7 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
       <Box xcss={cardStyle}>
         <Stack space="space.075">
           <Inline space="space.100" alignBlock="center">
-            <Lozenge appearance={readiness.verdict === 'HOLD' ? 'removed' : readiness.verdict === 'CAUTION' ? 'moved' : 'success'}>
+            <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>
               {readiness.verdict}
             </Lozenge>
             <Heading as="h3" size="small">
@@ -119,6 +125,7 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
           colorAccessor="severity"
           valueAccessor="count"
           labelAccessor="severity"
+          colorPalette={SEVERITY_CHART_PALETTE}
           height={280}
           showMarkLabels
         />
@@ -135,6 +142,7 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
           xAccessor="category"
           yAccessor="count"
           colorAccessor="category"
+          colorPalette={CATEGORY_CHART_PALETTE}
           height={300}
         />
       )}
@@ -146,6 +154,7 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
           data={trendData}
           xAccessor="run"
           yAccessor="readiness"
+          colorPalette={TREND_CHART_PALETTE}
           height={260}
         />
       ) : (

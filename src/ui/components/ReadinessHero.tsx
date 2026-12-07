@@ -11,7 +11,7 @@ import {
 } from '@forge/react';
 import type { DashboardSnapshot } from '../../resolvers/dashboardResolver';
 import { computeReleaseReadiness } from '../../risk/readiness';
-import type { ReleaseVerdict } from '../../types';
+import { VERDICT_LOZENGE_APPEARANCE } from './chartColors';
 
 const heroStyle = xcss({
   backgroundColor: 'elevation.surface.raised',
@@ -21,12 +21,6 @@ const heroStyle = xcss({
   borderRadius: 'radius.medium',
   padding: 'space.250',
 });
-
-const verdictAppearance: Record<ReleaseVerdict, 'success' | 'moved' | 'removed'> = {
-  SHIP: 'success',
-  CAUTION: 'moved',
-  HOLD: 'removed',
-};
 
 interface ReadinessHeroProps {
   snapshot: DashboardSnapshot;
@@ -71,7 +65,7 @@ export function ReadinessHero({
       <Stack space="space.150">
         <Inline spread="space-between" space="space.200" alignBlock="center" shouldWrap>
           <Inline space="space.150" alignBlock="center" shouldWrap>
-            <Lozenge appearance={verdictAppearance[readiness.verdict]}>{readiness.verdict}</Lozenge>
+            <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>{readiness.verdict}</Lozenge>
             <Heading as="h2" size="medium">
               Release Readiness: {readiness.score}/100
             </Heading>

@@ -20,8 +20,9 @@ import {
 } from '@forge/react';
 import type { DashboardFunctions, IssueRiskContext } from '../../resolvers/dashboardResolver';
 import { toSafeHttpsUrl } from '../../risk/rules/shared';
-import type { ReleaseVerdict, Risk } from '../../types';
+import type { Risk } from '../../types';
 import { RemediationModal, type RemediationMode } from '../components';
+import { VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
 import { SeverityBadge } from '../components/SeverityBadge';
 
 const invoke = makeInvoke<DashboardFunctions>();
@@ -33,12 +34,6 @@ const cardStyle = xcss({
   borderRadius: 'radius.small',
   padding: 'space.150',
 });
-
-const verdictAppearance: Record<ReleaseVerdict, 'success' | 'moved' | 'removed'> = {
-  SHIP: 'success',
-  CAUTION: 'moved',
-  HOLD: 'removed',
-};
 
 const impactAppearance = {
   critical: 'removed',
@@ -99,7 +94,7 @@ export function IssuePanel() {
     <Stack space="space.200">
       <Inline spread="space-between" space="space.100" alignBlock="center" shouldWrap>
         <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Lozenge appearance={verdictAppearance[ctx.readiness.verdict]}>
+          <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[ctx.readiness.verdict]}>
             {ctx.projectKey} {ctx.readiness.verdict} ({ctx.readiness.score}/100)
           </Lozenge>
           <Lozenge appearance={ctx.source === 'live' ? 'success' : 'default'}>

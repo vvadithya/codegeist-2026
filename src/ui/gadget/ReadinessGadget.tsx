@@ -20,7 +20,7 @@ import {
   xcss,
 } from '@forge/react';
 import type { DashboardFunctions, PortfolioOverview } from '../../resolvers/dashboardResolver';
-import type { ReleaseVerdict } from '../../types';
+import { VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
 import { SeverityBadge } from '../components/SeverityBadge';
 
 const invoke = makeInvoke<DashboardFunctions>();
@@ -32,12 +32,6 @@ const cardStyle = xcss({
   borderRadius: 'radius.small',
   padding: 'space.150',
 });
-
-const verdictAppearance: Record<ReleaseVerdict, 'success' | 'moved' | 'removed'> = {
-  SHIP: 'success',
-  CAUTION: 'moved',
-  HOLD: 'removed',
-};
 
 export function ReadinessGadget() {
   const [overview, setOverview] = useState<PortfolioOverview | null>(null);
@@ -117,7 +111,7 @@ export function ReadinessGadget() {
       <Box xcss={cardStyle}>
         <Stack space="space.100">
           <Inline space="space.100" alignBlock="center" shouldWrap>
-            <Lozenge appearance={verdictAppearance[active.readiness.verdict]}>
+            <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[active.readiness.verdict]}>
               {active.readiness.verdict}
             </Lozenge>
             <Heading as="h3" size="small">

@@ -18,7 +18,7 @@ import {
   xcss,
 } from '@forge/react';
 import type { DashboardFunctions, PortfolioOverview } from '../../resolvers/dashboardResolver';
-import type { ReleaseVerdict } from '../../types';
+import { VERDICT_CHART_PALETTE, VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
 
 const invoke = makeInvoke<DashboardFunctions>();
 
@@ -29,12 +29,6 @@ const cardStyle = xcss({
   borderRadius: 'radius.small',
   padding: 'space.200',
 });
-
-const verdictAppearance: Record<ReleaseVerdict, 'success' | 'moved' | 'removed'> = {
-  SHIP: 'success',
-  CAUTION: 'moved',
-  HOLD: 'removed',
-};
 
 export function PortfolioPage() {
   const [overview, setOverview] = useState<PortfolioOverview | null>(null);
@@ -127,7 +121,7 @@ export function PortfolioPage() {
       {
         key: 'verdict',
         content: (
-          <Lozenge appearance={verdictAppearance[proj.readiness.verdict]}>
+          <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[proj.readiness.verdict]}>
             {proj.readiness.verdict}
           </Lozenge>
         ),
@@ -219,6 +213,7 @@ export function PortfolioPage() {
           xAccessor="project"
           yAccessor="readiness"
           colorAccessor="verdict"
+          colorPalette={VERDICT_CHART_PALETTE}
           height={280}
         />
       )}
