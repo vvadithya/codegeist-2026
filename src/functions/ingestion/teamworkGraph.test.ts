@@ -65,7 +65,10 @@ describe('fetchTeamworkGraphContext', () => {
           }),
         };
       }
-      if (query.includes('jiraWorkItemLinkedExternalDeployments')) {
+      if (
+        query.includes('jiraWorkItemLinkedExternalDeployments') ||
+        query.includes('jiraWorkItemLinkedExternalPullRequests')
+      ) {
         return {
           ok: true,
           json: async () => ({
@@ -214,7 +217,10 @@ describe('fetchTeamworkGraphContext', () => {
 
   it('normalizes COMPLETED, STOPPED, and IN_PROGRESS Teamwork Graph deployment states', async () => {
     twgMock.mockImplementation(async (query: string) => {
-      if (query.includes('jiraWorkItemLinkedExternalDeployments')) {
+      if (
+        query.includes('jiraWorkItemLinkedExternalDeployments') ||
+        query.includes('jiraWorkItemLinkedExternalPullRequests')
+      ) {
         return {
           ok: true,
           json: async () => ({
@@ -250,5 +256,94 @@ describe('fetchTeamworkGraphContext', () => {
     });
 
     expect(ctx.linkedDeployments.map((d) => d.status)).toEqual(['SUCCESSFUL', 'FAILED', 'IN_PROGRESS']);
+  });
+
+  it('unwraps Relay GraphQL connection objects (edges.node) seamlessly', async () => {
+    twgMock.mockImplementation(async (query: string) => {
+      if (query.includes('atlassianTeamsBySpace')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianTeamsBySpace: {
+                edges: [{ node: { id: 'ari:cloud:teams::team/42', displayName: 'Core Platform' } }],
+              },
+            },
+          }),
+        };
+      }
+      if (query.includes('spacesByAtlassianTeam')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              spacesByAtlassianTeam: {
+                edges: [{ node: { id: 'ari:cloud:confluence:cloud-1:space/PLAT' } }],
+              },
+            },
+          }),
+        };
+      }
+      if (query.includes('confluencePageOwners')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              confluencePageOwners: {
+                edges: [{ node: { id: 'acc-9', name: 'Bob Builder' } }],
+              },
+            },
+          }),
+        };
+      }
+      if (query.includes('jiraWorkItemLinkedExternalPullRequests')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              jiraWorkItemLinkedExternalPullRequests: {
+                edges: [{ node: { id: 'https://github.com/org/repo/pull/77' } }],
+              },
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ data: {} }) };
+    });
+
+    const ctx = await fetchTeamworkGraphContext({
+      projectKey: 'PLAT',
+      cloudId: 'cloud-1',
+      jiraProjectId: '10010',
+      epics: [
+        {
+          key: 'PLAT-1',
+          summary: 'Relay TWG',
+          status: 'In Progress',
+          fixVersions: [],
+          updated: '2026-12-06T00:00:00Z',
+          customFields: { issueId: '50100' },
+        },
+      ],
+      pages: [
+        {
+          id: '9010',
+          title: 'ADR',
+          spaceKey: 'PLAT',
+          version: 1,
+          updatedAt: '2026-12-01T00:00:00Z',
+          labels: [],
+          excerpt: '',
+          url: 'https://site.atlassian.net/wiki/spaces/PLAT/pages/9010',
+        },
+      ],
+      useUserContext: true,
+    });
+
+    expect(ctx.available).toBe(true);
+    expect(ctx.teamsBySpace.PLAT[0].displayName).toBe('Core Platform');
+    expect(ctx.spacesByTeam['ari:cloud:teams::team/42']).toEqual(['PLAT']);
+    expect(ctx.pageOwners['9010']?.displayName).toBe('Bob Builder');
+    expect(ctx.linkedPullRequests[0]?.url).toBe('https://github.com/org/repo/pull/77');
   });
 });

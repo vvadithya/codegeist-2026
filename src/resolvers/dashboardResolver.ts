@@ -525,7 +525,7 @@ export const handler = makeResolver<DashboardFunctions>({
 
     let targets: string[];
     if (Array.isArray(reqPayload?.projectKeys) && reqPayload.projectKeys.length > 0) {
-      targets = Array.from(new Set(reqPayload.projectKeys.map((key) => normalizeProjectKey(key)))).slice(0, 6);
+      targets = Array.from(new Set(reqPayload.projectKeys.map((key) => normalizeProjectKey(key)))).slice(0, 4);
     } else {
       const [discovered, configured, existing] = await Promise.all([
         discoverJiraProjects(),
@@ -540,17 +540,23 @@ export const handler = makeResolver<DashboardFunctions>({
       const unsynced = [...priorityUnsynced, ...otherUnsynced];
 
       if (unsynced.length > 0) {
-        targets = unsynced.slice(0, 6);
+        targets = unsynced.slice(0, 4);
       } else {
         const priorityExisting = configured.filter((k) => discoveredSet.has(k));
-        targets = Array.from(new Set([...priorityExisting, ...discovered])).slice(0, 6);
+        targets = Array.from(new Set([...priorityExisting, ...discovered])).slice(0, 4);
       }
     }
 
     const syncedProjects: string[] = [];
     const failedProjects: Array<{ projectKey: string; error: string }> = [];
+    const startedAt = Date.now();
 
-    for (const key of targets) {
+    for (let i = 0; i < targets.length; i++) {
+      // Stop cleanly before Forge's 25-second resolver limit so synced projects return intact.
+      if (i > 0 && Date.now() - startedAt > 15_000) {
+        break;
+      }
+      const key = targets[i];
       try {
         const outcome = await recomputeProject(key, {
           forceFetch: true,

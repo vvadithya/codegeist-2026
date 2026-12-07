@@ -492,8 +492,8 @@ it('syncAllProjects prioritizes unsynced configured projects before other discov
   });
 
   const firstBatch = (await invoke('syncAllProjects', 'one')) as { syncedProjects: string[] };
-  expect(firstBatch.syncedProjects).toEqual(['PLAT', 'MOBL', 'MPLAT', 'SECOPS', 'CLSD', 'DESIGN']);
+  expect(firstBatch.syncedProjects).toEqual(['PLAT', 'MOBL', 'MPLAT', 'SECOPS']);
 
   const secondBatch = (await invoke('syncAllProjects', 'one')) as { syncedProjects: string[] };
-  expect(secondBatch.syncedProjects).toEqual(['EO', 'FAC', 'HAM', 'HR']);
+  expect(secondBatch.syncedProjects).toEqual(['CLSD', 'DESIGN', 'EO', 'FAC']);
 });

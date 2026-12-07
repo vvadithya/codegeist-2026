@@ -1,7 +1,7 @@
 /**
  * @fileoverview Atlassian Teamwork Graph API client (`api.asUser().requestTeamworkGraph`).
- * Queries curated GraphQL fields for owning Atlassian Teams, related spaces, page owners,
- * and linked external deployments/PRs, with KV caching for background triggers.
+ * Queries curated GraphQL Relay-connection fields for owning Atlassian Teams, related spaces,
+ * page owners, and linked external deployments/PRs, with KV caching for background triggers.
  */
 import api from '@forge/api';
 import type {
@@ -27,8 +27,24 @@ export interface TeamworkGraphFetchParams {
 const TEAMS_BY_SPACE_QUERY = `
   query RiskRadarTeamsBySpace($spaceAri: ID!) {
     atlassianTeamsBySpace(spaceAri: $spaceAri) {
-      teamAri
-      displayName
+      edges {
+        node {
+          id
+          displayName
+        }
+      }
+    }
+  }
+`;
+
+const TEAMS_BY_SPACE_MINIMAL_QUERY = `
+  query RiskRadarTeamsBySpaceMinimal($spaceAri: ID!) {
+    atlassianTeamsBySpace(spaceAri: $spaceAri) {
+      edges {
+        node {
+          id
+        }
+      }
     }
   }
 `;
@@ -36,10 +52,11 @@ const TEAMS_BY_SPACE_QUERY = `
 const SPACES_BY_TEAM_QUERY = `
   query RiskRadarSpacesByTeam($teamAri: ID!) {
     spacesByAtlassianTeam(teamAri: $teamAri) {
-      spaceAri
-      spaceName
-      spaceKey
-      productType
+      edges {
+        node {
+          id
+        }
+      }
     }
   }
 `;
@@ -47,70 +64,48 @@ const SPACES_BY_TEAM_QUERY = `
 const PAGE_OWNERS_QUERY = `
   query RiskRadarPageOwners($id: ID!) {
     confluencePageOwners(id: $id) {
-      accountId
-      displayName
-      name
+      edges {
+        node {
+          id
+          name
+        }
+      }
     }
   }
 `;
 
-interface WorkItemLinksPayload {
-  jiraWorkItemLinkedExternalDeployments?: Array<{
-    id?: string;
-    environment?: string;
-    state?: string;
-    version?: string;
-    completedAt?: string;
-    url?: string;
-    repository?: string;
-  }>;
-  jiraWorkItemLinkedExternalPullRequests?: Array<{
-    id?: string;
-    title?: string;
-    url?: string;
-    status?: string;
-    repository?: string;
-  }>;
-}
-
-const WORK_ITEM_LINKS_QUERY = `
-  query RiskRadarWorkItemLinks($workItemAri: ID!) {
-    jiraWorkItemLinkedExternalDeployments(workItemAri: $workItemAri) {
-      id
-      environment
-      state
-      version
-      completedAt
-      url
-      repository
-    }
-    jiraWorkItemLinkedExternalPullRequests(workItemAri: $workItemAri) {
-      id
-      title
-      url
-      status
-      repository
+const PAGE_OWNERS_MINIMAL_QUERY = `
+  query RiskRadarPageOwnersMinimal($id: ID!) {
+    confluencePageOwners(id: $id) {
+      edges {
+        node {
+          id
+        }
+      }
     }
   }
 `;
 
-const WORK_ITEM_LINKS_BY_ID_QUERY = `
-  query RiskRadarWorkItemLinksById($id: ID!) {
+const WORK_ITEM_DEPLOYMENTS_QUERY = `
+  query RiskRadarWorkItemDeployments($id: ID!) {
     jiraWorkItemLinkedExternalDeployments(id: $id) {
-      id
-      environment
-      state
-      version
-      completedAt
-      url
-      repository
+      edges {
+        node {
+          id
+        }
+      }
     }
+  }
+`;
+
+const WORK_ITEM_PRS_QUERY = `
+  query RiskRadarWorkItemPrs($id: ID!) {
     jiraWorkItemLinkedExternalPullRequests(id: $id) {
-      id
-      title
-      url
-      status
-      repository
+      edges {
+        node {
+          id
+        }
+      }
     }
   }
 `;
@@ -128,6 +123,27 @@ export function emptyTeamworkGraphContext(available = false): TeamworkGraphConte
 }
 
 /**
+ * Unwraps Relay-style connections (`{ edges: [{ node }] }` / `{ nodes }`) or flat arrays.
+ */
+function unwrapNodes<T>(fieldValue: unknown): T[] {
+  if (!fieldValue) return [];
+  if (Array.isArray(fieldValue)) return fieldValue as T[];
+  if (typeof fieldValue === 'object') {
+    const conn = fieldValue as {
+      edges?: Array<{ node?: T } | null>;
+      nodes?: Array<T | null>;
+    };
+    if (Array.isArray(conn.edges)) {
+      return conn.edges.map((e) => e?.node).filter((n): n is T => Boolean(n));
+    }
+    if (Array.isArray(conn.nodes)) {
+      return conn.nodes.filter((n): n is T => Boolean(n));
+    }
+  }
+  return [];
+}
+
+/**
  * Fetches Teamwork Graph organizational context via `api.asUser().requestTeamworkGraph`,
  * falling back to cached KV context during background `asApp()` triggers.
  */
@@ -142,9 +158,10 @@ export async function fetchTeamworkGraphContext(
   }
 
   const userApi = typeof api?.asUser === 'function' ? api.asUser() : undefined;
-  const requester = userApi && 'requestTeamworkGraph' in userApi
-    ? userApi.requestTeamworkGraph.bind(userApi)
-    : undefined;
+  const requester =
+    userApi && 'requestTeamworkGraph' in userApi
+      ? userApi.requestTeamworkGraph.bind(userApi)
+      : undefined;
 
   if (!requester) {
     return cached ?? emptyTeamworkGraphContext(false);
@@ -170,79 +187,140 @@ export async function fetchTeamworkGraphContext(
     }
   }
 
-  // 1. Discover Atlassian Teams owning the Jira project and Confluence spaces.
-  for (const { spaceKey, ari } of spaceAris.slice(0, 6)) {
-    const res = await runTwgQuery<{
-      atlassianTeamsBySpace?: Array<{ teamAri?: string; id?: string; displayName?: string }>;
-    }>(requester, TEAMS_BY_SPACE_QUERY, { spaceAri: ari });
-    if (res.ok) {
+  // 1. Discover Atlassian Teams owning the Jira project and Confluence spaces (parallel).
+  await Promise.all(
+    spaceAris.slice(0, 4).map(async ({ spaceKey, ari }) => {
+      let res = await runTwgQuery<{ atlassianTeamsBySpace?: unknown }>(
+        requester,
+        TEAMS_BY_SPACE_QUERY,
+        { spaceAri: ari },
+      );
+      if (!res.ok) {
+        res = await runTwgQuery<{ atlassianTeamsBySpace?: unknown }>(
+          requester,
+          TEAMS_BY_SPACE_MINIMAL_QUERY,
+          { spaceAri: ari },
+        );
+      }
+      if (!res.ok) return;
+
       anyQuerySucceeded = true;
-      const teams = (res.data?.atlassianTeamsBySpace || [])
+      const rawTeams = unwrapNodes<{
+        teamAri?: string;
+        id?: string;
+        displayName?: string;
+        name?: string;
+      }>(res.data?.atlassianTeamsBySpace);
+
+      const teams = rawTeams
         .filter((t) => Boolean(t.teamAri || t.id))
-        .map((t) => ({
-          teamId: String(t.teamAri || t.id),
-          displayName: t.displayName || String(t.teamAri || t.id),
-          spaceKeys: [spaceKey],
-        }));
+        .map((t) => {
+          const teamId = String(t.teamAri || t.id);
+          return {
+            teamId,
+            displayName: t.displayName || t.name || formatAriLabel(teamId),
+            spaceKeys: [spaceKey],
+          };
+        });
       if (teams.length > 0) {
         context.teamsBySpace[spaceKey] = teams;
         for (const team of teams) {
           discoveredTeamAris.set(team.teamId, team);
         }
       }
-    }
-  }
+    }),
+  );
 
-  // 2. Discover related spaces owned by each team.
-  for (const [teamAri] of Array.from(discoveredTeamAris.entries()).slice(0, 4)) {
-    const res = await runTwgQuery<{
-      spacesByAtlassianTeam?: Array<{ spaceKey?: string; spaceName?: string; spaceAri?: string }>;
-    }>(requester, SPACES_BY_TEAM_QUERY, { teamAri });
-    if (res.ok) {
-      anyQuerySucceeded = true;
-      const spaceKeys = (res.data?.spacesByAtlassianTeam || [])
-        .map((s) => s.spaceKey || s.spaceName || '')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean);
-      if (spaceKeys.length > 0) {
-        context.spacesByTeam[teamAri] = Array.from(new Set(spaceKeys));
-      }
-    }
-  }
+  // 2. Discover related spaces owned by each team (parallel).
+  await Promise.all(
+    Array.from(discoveredTeamAris.entries())
+      .slice(0, 4)
+      .map(async ([teamAri]) => {
+        const res = await runTwgQuery<{ spacesByAtlassianTeam?: unknown }>(
+          requester,
+          SPACES_BY_TEAM_QUERY,
+          { teamAri },
+        );
+        if (!res.ok) return;
 
-  // 3. Resolve Confluence spec/runbook page owners.
-  if (params.cloudId) {
-    for (const page of params.pages.slice(0, 8)) {
-      const pageAri = `ari:cloud:confluence:${params.cloudId}:page/${page.id}`;
-      const res = await runTwgQuery<{
-        confluencePageOwners?: Array<{ accountId?: string; displayName?: string; name?: string }>;
-      }>(requester, PAGE_OWNERS_QUERY, { id: pageAri });
-      if (res.ok) {
         anyQuerySucceeded = true;
-        const owner = res.data?.confluencePageOwners?.[0];
-        if (owner && (owner.displayName || owner.name || owner.accountId)) {
-          context.pageOwners[page.id] = {
-            ...(owner.accountId ? { accountId: owner.accountId } : {}),
-            displayName: owner.displayName || owner.name || owner.accountId || 'Owner',
-          };
+        const rawSpaces = unwrapNodes<{
+          id?: string;
+          spaceKey?: string;
+          spaceName?: string;
+          spaceAri?: string;
+        }>(res.data?.spacesByAtlassianTeam);
+
+        const spaceKeys = rawSpaces
+          .map((s) => s.spaceKey || s.spaceName || formatAriLabel(s.spaceAri || s.id || ''))
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean);
+        if (spaceKeys.length > 0) {
+          context.spacesByTeam[teamAri] = Array.from(new Set(spaceKeys));
         }
-      }
-    }
+      }),
+  );
 
-    // 4. Fetch linked external deployments & pull requests on active epics.
-    const activeEpics = params.epics.slice(0, 8);
-    for (const epic of activeEpics) {
-      const issueId = typeof epic.customFields.issueId === 'string' ? epic.customFields.issueId : '';
-      if (!issueId) continue;
-      const workItemAri = `ari:cloud:jira:${params.cloudId}:issue/${issueId}`;
-      let res = await runTwgQuery<WorkItemLinksPayload>(requester, WORK_ITEM_LINKS_QUERY, { workItemAri });
+  // 3 & 4. Resolve Confluence spec/runbook page owners AND linked external deploys/PRs in parallel.
+  if (params.cloudId) {
+    const ownerTasks = params.pages.slice(0, 4).map(async (page) => {
+      const pageAri = `ari:cloud:confluence:${params.cloudId}:page/${page.id}`;
+      let res = await runTwgQuery<{ confluencePageOwners?: unknown }>(
+        requester,
+        PAGE_OWNERS_QUERY,
+        { id: pageAri },
+      );
       if (!res.ok) {
-        res = await runTwgQuery<WorkItemLinksPayload>(requester, WORK_ITEM_LINKS_BY_ID_QUERY, { id: workItemAri });
+        res = await runTwgQuery<{ confluencePageOwners?: unknown }>(
+          requester,
+          PAGE_OWNERS_MINIMAL_QUERY,
+          { id: pageAri },
+        );
       }
+      if (!res.ok) return;
 
-      if (res.ok) {
+      anyQuerySucceeded = true;
+      const owners = unwrapNodes<{
+        id?: string;
+        accountId?: string;
+        displayName?: string;
+        name?: string;
+      }>(res.data?.confluencePageOwners);
+      const owner = owners[0];
+      if (owner && (owner.displayName || owner.name || owner.accountId || owner.id)) {
+        const accountId = owner.accountId || owner.id;
+        context.pageOwners[page.id] = {
+          ...(accountId ? { accountId } : {}),
+          displayName: owner.displayName || owner.name || formatAriLabel(String(accountId || 'Owner')),
+        };
+      }
+    });
+
+    const activeEpics = params.epics.filter(
+      (e) => typeof e.customFields.issueId === 'string' && e.customFields.issueId.length > 0,
+    ).slice(0, 4);
+
+    const workItemTasks = activeEpics.flatMap((epic) => {
+      const workItemAri = `ari:cloud:jira:${params.cloudId}:issue/${String(epic.customFields.issueId)}`;
+
+      const depTask = runTwgQuery<{ jiraWorkItemLinkedExternalDeployments?: unknown }>(
+        requester,
+        WORK_ITEM_DEPLOYMENTS_QUERY,
+        { id: workItemAri },
+      ).then((res) => {
+        if (!res.ok) return;
         anyQuerySucceeded = true;
-        for (const dep of res.data?.jiraWorkItemLinkedExternalDeployments || []) {
+        const deps = unwrapNodes<{
+          id?: string;
+          environment?: string;
+          state?: string;
+          version?: string;
+          completedAt?: string;
+          url?: string;
+          repository?: string;
+        }>(res.data?.jiraWorkItemLinkedExternalDeployments);
+
+        for (const dep of deps) {
           if (!dep.id) continue;
           const deployment: BitbucketDeployment = {
             id: dep.id,
@@ -256,20 +334,43 @@ export async function fetchTeamworkGraphContext(
           };
           context.linkedDeployments.push(deployment);
         }
-        for (const pr of res.data?.jiraWorkItemLinkedExternalPullRequests || []) {
-          if (!pr.id || !pr.url) continue;
+      });
+
+      const prTask = runTwgQuery<{ jiraWorkItemLinkedExternalPullRequests?: unknown }>(
+        requester,
+        WORK_ITEM_PRS_QUERY,
+        { id: workItemAri },
+      ).then((res) => {
+        if (!res.ok) return;
+        anyQuerySucceeded = true;
+        const prs = unwrapNodes<{
+          id?: string;
+          title?: string;
+          url?: string;
+          status?: string;
+          repository?: string;
+        }>(res.data?.jiraWorkItemLinkedExternalPullRequests);
+
+        for (const pr of prs) {
+          if (!pr.id) continue;
+          const safePrUrl = pr.url || (pr.id.startsWith('https://') ? pr.id : '');
+          if (!safePrUrl) continue;
           const pullRequest: TeamworkGraphPullRequest = {
             issueKey: epic.key,
             id: pr.id,
-            title: pr.title || pr.id,
-            url: pr.url,
+            title: pr.title || formatAriLabel(pr.id),
+            url: safePrUrl,
             status: pr.status,
             repository: pr.repository,
           };
           context.linkedPullRequests.push(pullRequest);
         }
-      }
-    }
+      });
+
+      return [depTask, prTask];
+    });
+
+    await Promise.all([...ownerTasks, ...workItemTasks]);
   }
 
   context.available = anyQuerySucceeded;
@@ -329,6 +430,13 @@ async function runTwgQuery<T>(
     console.warn('[RiskRadar] TWG query exception:', error instanceof Error ? error.message : String(error));
     return { ok: false };
   }
+}
+
+function formatAriLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const slashIdx = trimmed.lastIndexOf('/');
+  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
 }
 
 function normalizeDepState(state?: string): BitbucketDeployment['status'] {

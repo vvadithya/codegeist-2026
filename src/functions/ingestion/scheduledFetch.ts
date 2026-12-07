@@ -523,8 +523,10 @@ export async function fetchConfluencePages(
       if (!pagesResponse.ok) continue;
 
       const pagesData = (await pagesResponse.json()) as { results?: RawConfluencePage[] };
-      for (const page of pagesData.results || []) {
-        const labels = await fetchConfluencePageLabels(page.id);
+      const rawPages = (pagesData.results || []).slice(0, Math.max(0, 20 - pages.length));
+      const labelsList = await Promise.all(rawPages.map((page) => fetchConfluencePageLabels(page.id)));
+
+      rawPages.forEach((page, index) => {
         const webui = page._links?.webui || `/spaces/${space.key}/pages/${page.id}`;
         pages.push({
           id: String(page.id),
@@ -532,13 +534,12 @@ export async function fetchConfluencePages(
           spaceKey: space.key,
           version: page.version?.number || 1,
           updatedAt: page.version?.createdAt || page.version?.when || page.createdAt || new Date().toISOString(),
-          labels,
+          labels: labelsList[index] || [],
           excerpt: '',
           url: `${baseUrl}/wiki${webui.startsWith('/') ? webui : `/${webui}`}`,
         });
-        if (pages.length >= 50) break;
-      }
-      if (pages.length >= 50) break;
+      });
+      if (pages.length >= 20) break;
     }
 
     return { available: true, data: pages };
