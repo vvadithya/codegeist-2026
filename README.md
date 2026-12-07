@@ -220,7 +220,7 @@ npm run seed:demo
 │   ├── diagrams/                   # Editorial hero banner, architecture diagram & readiness gate visual
 │   ├── marketplace/                # App icon (144x144) & hero banner (1840x900)
 │   └── screenshots/                # 9 live production screenshots (all 5 UI Kit surfaces + Rovo)
-├── docs/                           # Architecture, winning execution plan, demo script & Devpost pack
+├── docs/                           # Architecture & Forge API documentation
 ├── fixtures/                       # Deterministic JSON fixtures for offline tests & Demo Scenario
 ├── scripts/seed-demo.mjs           # 1-command Jira + Confluence demo seeder
 ├── skills/                         # Open-source IDE Agent Skill (Cursor / Claude / Windsurf)
@@ -239,4 +239,4 @@ npm run seed:demo
 └── manifest.yml                    # Forge modules, entities, triggers & granular scopes
 ```
 
-More docs: [docs/README.md](docs/README.md) · [Devpost & Marketplace Copy-Paste Pack](docs/submission/devpost-copy-paste.md) · [4:15 Demo Script](docs/submission/demo-script.md)
+More docs: [docs/README.md](docs/README.md) · [Architecture](docs/architecture/architecture.md) · [Forge & APIs](docs/architecture/forge-and-apis.md)
