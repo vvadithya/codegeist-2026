@@ -7,7 +7,8 @@
 *Codegeist 2026 · Apps for Software Teams · "Build with Context. Ship with Confidence."*
 
 [![CI](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml)
-![Tests: 83 Passing](https://img.shields.io/badge/Tests-83_passing-2ea44f)
+![Tests: 85 Passing](https://img.shields.io/badge/Tests-85_passing-2ea44f)
+![Forge Lint: 0 Warnings](https://img.shields.io/badge/Forge_Lint-0_warnings-2ea44f)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC?logo=atlassian&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.3-3178C6?logo=typescript&logoColor=white)
 ![Atlassian Forge](https://img.shields.io/badge/Atlassian_Forge-Node_22-0052CC)
@@ -27,6 +28,18 @@ Engineering leads rarely miss delivery risks because the data is missing — the
 - A **target release** ships without a runbook or drifts behind its `fixVersion`.
 
 **Cross-Project Risk Radar** correlates those signals automatically into a deterministic **Release Readiness Score (`0–100`)**, a **`SHIP` / `CAUTION` / `HOLD`** verdict, and a transitive **Downstream Blast Radius** graph across **5 native UI surfaces** and **3 agentic surfaces** — with **zero external servers**.
+
+---
+
+## Screenshots (Live Production `v3.8.0` on Atlassian Cloud)
+
+| Surface | Live Capture |
+|---|---|
+| **Rovo Agent + Project Command Center** (`HOLD 23/100`, `Teamwork Graph: Connected`, cited blockers) | ![Rovo Agent and Project Command Center](assets/screenshots/05-rovo-chat.png) |
+| **Portfolio Risk Radar** (Unified `HOLD`/`CAUTION`/`SHIP` colors across 22 live projects) | ![Portfolio Risk Radar](assets/screenshots/01-portfolio-radar.png) |
+| **Analytics & Trends** (Severity Donut, `R01–R09` Category Bars, Readiness Trend Line) | ![Analytics and Trends](assets/screenshots/02-command-center-analytics.png) |
+| **Jira Issue Panel** (`MOBL-2` Blast Radius, Active Risks & Mitigation Modals) | ![Jira Issue Panel](assets/screenshots/03-issue-panel-blast-radius.png) |
+| **Confluence Spec Freshness Byline** (`Risk Radar Spec Status`) | ![Confluence Spec Byline](assets/screenshots/04-confluence-spec-byline.png) |
 
 ---
 

@@ -3,7 +3,7 @@
 All architecture specs, competition strategy notes, submission materials, and team logs live here.
 
 ## Architecture & APIs
-- [Architecture Specification](architecture/architecture.md) — System design, 8 risk rules (`R01`–`R08`), storage schema, and latency targets.
+- [Architecture Specification](architecture/architecture.md) — System design, 9 risk rules (`R01`–`R09`), storage schema, and latency targets.
 - [Forge & APIs Reference](architecture/forge-and-apis.md) — Forge endpoints, scopes, and API integration notes.
 
 ## Submission & Demo

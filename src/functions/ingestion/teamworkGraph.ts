@@ -25,12 +25,15 @@ export interface TeamworkGraphFetchParams {
 }
 
 const TEAMS_BY_SPACE_QUERY = `
-  query RiskRadarTeamsBySpace($spaceAri: ID!) {
+  query riskradar_teamsBySpace($spaceAri: ID!) {
     atlassianTeamsBySpace(spaceAri: $spaceAri) {
       edges {
         node {
-          id
-          displayName
+          __typename
+          ... on AtlassianTeam {
+            id
+            displayName
+          }
         }
       }
     }
@@ -38,11 +41,11 @@ const TEAMS_BY_SPACE_QUERY = `
 `;
 
 const TEAMS_BY_SPACE_MINIMAL_QUERY = `
-  query RiskRadarTeamsBySpaceMinimal($spaceAri: ID!) {
+  query riskradar_teamsBySpaceMinimal($spaceAri: ID!) {
     atlassianTeamsBySpace(spaceAri: $spaceAri) {
       edges {
         node {
-          id
+          __typename
         }
       }
     }
@@ -50,11 +53,33 @@ const TEAMS_BY_SPACE_MINIMAL_QUERY = `
 `;
 
 const SPACES_BY_TEAM_QUERY = `
-  query RiskRadarSpacesByTeam($teamAri: ID!) {
+  query riskradar_spacesByTeam($teamAri: ID!) {
     spacesByAtlassianTeam(teamAri: $teamAri) {
       edges {
         node {
-          id
+          __typename
+          ... on JiraProject {
+            id
+            key
+            name
+          }
+          ... on ConfluenceSpace {
+            id
+            key
+            name
+          }
+        }
+      }
+    }
+  }
+`;
+
+const SPACES_BY_TEAM_MINIMAL_QUERY = `
+  query riskradar_spacesByTeamMinimal($teamAri: ID!) {
+    spacesByAtlassianTeam(teamAri: $teamAri) {
+      edges {
+        node {
+          __typename
         }
       }
     }
@@ -62,12 +87,16 @@ const SPACES_BY_TEAM_QUERY = `
 `;
 
 const PAGE_OWNERS_QUERY = `
-  query RiskRadarPageOwners($id: ID!) {
+  query riskradar_pageOwners($id: ID!) {
     confluencePageOwners(id: $id) {
       edges {
         node {
-          id
-          name
+          __typename
+          ... on AtlassianUser {
+            id
+            accountId
+            name
+          }
         }
       }
     }
@@ -75,11 +104,11 @@ const PAGE_OWNERS_QUERY = `
 `;
 
 const PAGE_OWNERS_MINIMAL_QUERY = `
-  query RiskRadarPageOwnersMinimal($id: ID!) {
+  query riskradar_pageOwnersMinimal($id: ID!) {
     confluencePageOwners(id: $id) {
       edges {
         node {
-          id
+          __typename
         }
       }
     }
@@ -87,11 +116,28 @@ const PAGE_OWNERS_MINIMAL_QUERY = `
 `;
 
 const WORK_ITEM_DEPLOYMENTS_QUERY = `
-  query RiskRadarWorkItemDeployments($id: ID!) {
+  query riskradar_workItemDeployments($id: ID!) {
     jiraWorkItemLinkedExternalDeployments(id: $id) {
       edges {
         node {
-          id
+          __typename
+          ... on ExternalDeployment {
+            id
+            displayName
+            url
+          }
+        }
+      }
+    }
+  }
+`;
+
+const WORK_ITEM_DEPLOYMENTS_MINIMAL_QUERY = `
+  query riskradar_workItemDeploymentsMinimal($id: ID!) {
+    jiraWorkItemLinkedExternalDeployments(id: $id) {
+      edges {
+        node {
+          __typename
         }
       }
     }
@@ -99,11 +145,28 @@ const WORK_ITEM_DEPLOYMENTS_QUERY = `
 `;
 
 const WORK_ITEM_PRS_QUERY = `
-  query RiskRadarWorkItemPrs($id: ID!) {
+  query riskradar_workItemPrs($id: ID!) {
     jiraWorkItemLinkedExternalPullRequests(id: $id) {
       edges {
         node {
-          id
+          __typename
+          ... on ExternalPullRequest {
+            id
+            displayName
+            url
+          }
+        }
+      }
+    }
+  }
+`;
+
+const WORK_ITEM_PRS_MINIMAL_QUERY = `
+  query riskradar_workItemPrsMinimal($id: ID!) {
+    jiraWorkItemLinkedExternalPullRequests(id: $id) {
+      edges {
+        node {
+          __typename
         }
       }
     }
@@ -236,23 +299,32 @@ export async function fetchTeamworkGraphContext(
     Array.from(discoveredTeamAris.entries())
       .slice(0, 4)
       .map(async ([teamAri]) => {
-        const res = await runTwgQuery<{ spacesByAtlassianTeam?: unknown }>(
+        let res = await runTwgQuery<{ spacesByAtlassianTeam?: unknown }>(
           requester,
           SPACES_BY_TEAM_QUERY,
           { teamAri },
         );
+        if (!res.ok) {
+          res = await runTwgQuery<{ spacesByAtlassianTeam?: unknown }>(
+            requester,
+            SPACES_BY_TEAM_MINIMAL_QUERY,
+            { teamAri },
+          );
+        }
         if (!res.ok) return;
 
         anyQuerySucceeded = true;
         const rawSpaces = unwrapNodes<{
           id?: string;
+          key?: string;
+          name?: string;
           spaceKey?: string;
           spaceName?: string;
           spaceAri?: string;
         }>(res.data?.spacesByAtlassianTeam);
 
         const spaceKeys = rawSpaces
-          .map((s) => s.spaceKey || s.spaceName || formatAriLabel(s.spaceAri || s.id || ''))
+          .map((s) => s.spaceKey || s.key || s.spaceName || s.name || formatAriLabel(s.spaceAri || s.id || ''))
           .map((s) => s.trim().toUpperCase())
           .filter(Boolean);
         if (spaceKeys.length > 0) {
@@ -303,15 +375,24 @@ export async function fetchTeamworkGraphContext(
     const workItemTasks = activeEpics.flatMap((epic) => {
       const workItemAri = `ari:cloud:jira:${params.cloudId}:issue/${String(epic.customFields.issueId)}`;
 
-      const depTask = runTwgQuery<{ jiraWorkItemLinkedExternalDeployments?: unknown }>(
-        requester,
-        WORK_ITEM_DEPLOYMENTS_QUERY,
-        { id: workItemAri },
-      ).then((res) => {
+      const depTask = (async () => {
+        let res = await runTwgQuery<{ jiraWorkItemLinkedExternalDeployments?: unknown }>(
+          requester,
+          WORK_ITEM_DEPLOYMENTS_QUERY,
+          { id: workItemAri },
+        );
+        if (!res.ok) {
+          res = await runTwgQuery<{ jiraWorkItemLinkedExternalDeployments?: unknown }>(
+            requester,
+            WORK_ITEM_DEPLOYMENTS_MINIMAL_QUERY,
+            { id: workItemAri },
+          );
+        }
         if (!res.ok) return;
         anyQuerySucceeded = true;
         const deps = unwrapNodes<{
           id?: string;
+          displayName?: string;
           environment?: string;
           state?: string;
           version?: string;
@@ -325,7 +406,7 @@ export async function fetchTeamworkGraphContext(
           const deployment: BitbucketDeployment = {
             id: dep.id,
             environment: dep.environment || 'PROD',
-            version: dep.version || 'unknown',
+            version: dep.version || dep.displayName || 'unknown',
             status: normalizeDepState(dep.state),
             completedAt: dep.completedAt || new Date().toISOString(),
             repository: dep.repository || `${projectKey.toLowerCase()}/service`,
@@ -334,18 +415,27 @@ export async function fetchTeamworkGraphContext(
           };
           context.linkedDeployments.push(deployment);
         }
-      });
+      })();
 
-      const prTask = runTwgQuery<{ jiraWorkItemLinkedExternalPullRequests?: unknown }>(
-        requester,
-        WORK_ITEM_PRS_QUERY,
-        { id: workItemAri },
-      ).then((res) => {
+      const prTask = (async () => {
+        let res = await runTwgQuery<{ jiraWorkItemLinkedExternalPullRequests?: unknown }>(
+          requester,
+          WORK_ITEM_PRS_QUERY,
+          { id: workItemAri },
+        );
+        if (!res.ok) {
+          res = await runTwgQuery<{ jiraWorkItemLinkedExternalPullRequests?: unknown }>(
+            requester,
+            WORK_ITEM_PRS_MINIMAL_QUERY,
+            { id: workItemAri },
+          );
+        }
         if (!res.ok) return;
         anyQuerySucceeded = true;
         const prs = unwrapNodes<{
           id?: string;
           title?: string;
+          displayName?: string;
           url?: string;
           status?: string;
           repository?: string;
@@ -358,14 +448,14 @@ export async function fetchTeamworkGraphContext(
           const pullRequest: TeamworkGraphPullRequest = {
             issueKey: epic.key,
             id: pr.id,
-            title: pr.title || formatAriLabel(pr.id),
+            title: pr.displayName || pr.title || formatAriLabel(pr.id),
             url: safePrUrl,
             status: pr.status,
             repository: pr.repository,
           };
           context.linkedPullRequests.push(pullRequest);
         }
-      });
+      })();
 
       return [depTask, prTask];
     });
@@ -397,6 +487,7 @@ export async function fetchTeamworkGraphContext(
 type TwgRequester = (
   query: string,
   variables?: Record<string, unknown>,
+  operationName?: string,
 ) => Promise<{ ok?: boolean; status?: number; json?: () => Promise<unknown>; data?: unknown; errors?: unknown[] }>;
 
 async function runTwgQuery<T>(
@@ -405,7 +496,8 @@ async function runTwgQuery<T>(
   variables: Record<string, unknown>,
 ): Promise<{ ok: boolean; data?: T }> {
   try {
-    const raw = await requester(query, variables);
+    const operationName = query.match(/query\s+([a-zA-Z0-9_]+)/)?.[1];
+    const raw = await requester(query, variables, operationName);
     if (raw && typeof raw.json === 'function') {
       if (raw.ok === false) {
         console.warn(`[RiskRadar] TWG HTTP ${raw.status ?? 'error'} for ${query.slice(0, 60).trim()}`);
