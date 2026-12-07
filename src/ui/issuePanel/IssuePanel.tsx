@@ -16,7 +16,6 @@ import {
   Tag,
   TagGroup,
   Text,
-  xcss,
 } from '@forge/react';
 import type { DashboardFunctions, IssueRiskContext } from '../../resolvers/dashboardResolver';
 import { toSafeHttpsUrl } from '../../risk/rules/shared';
@@ -24,16 +23,9 @@ import type { Risk } from '../../types';
 import { RemediationModal, type RemediationMode } from '../components';
 import { VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
 import { SeverityBadge } from '../components/SeverityBadge';
+import { sectionDivider } from '../components/sectionDivider';
 
 const invoke = makeInvoke<DashboardFunctions>();
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.150',
-});
 
 const impactAppearance = {
   critical: 'removed',
@@ -75,7 +67,7 @@ export function IssuePanel() {
     return (
       <Inline space="space.100" alignBlock="center">
         <Spinner label="Checking issue risk" />
-        <Text>Checking cross-project risk &amp; blast radius…</Text>
+        <Text>Loading issue risks…</Text>
       </Inline>
     );
   }
@@ -97,9 +89,7 @@ export function IssuePanel() {
           <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[ctx.readiness.verdict]}>
             {ctx.projectKey} {ctx.readiness.verdict} ({ctx.readiness.score}/100)
           </Lozenge>
-          <Lozenge appearance={ctx.source === 'live' ? 'success' : 'default'}>
-            {ctx.source === 'live' ? 'Live data' : 'Sample data'}
-          </Lozenge>
+          {ctx.source === 'sample' && <Text size="small" color="color.text.subtle">Sample data</Text>}
         </Inline>
         <Button appearance="subtle" onClick={() => void loadContext()}>
           Refresh
@@ -118,11 +108,11 @@ export function IssuePanel() {
       )}
 
       {ctx.blastRadius && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.100">
             <Inline space="space.100" alignBlock="center" shouldWrap>
               <Lozenge appearance={impactAppearance[ctx.blastRadius.impactLevel]}>
-                {ctx.blastRadius.impactLevel.toUpperCase()} BLAST RADIUS
+                {ctx.blastRadius.impactLevel.toUpperCase()} IMPACT
               </Lozenge>
               <Text>
                 {ctx.blastRadius.transitiveDependents.length} downstream items (depth {ctx.blastRadius.maxDepth})
@@ -135,10 +125,10 @@ export function IssuePanel() {
                 : 'None'}
             </Text>
             <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Text color="color.text.subtle">Affected Projects:</Text>
+              <Text color="color.text.subtle">Affected projects:</Text>
               <TagGroup>
                 {ctx.blastRadius.affectedProjects.map((proj) => (
-                  <Tag key={proj} text={proj} color="blue" />
+                  <Tag key={proj} text={proj} />
                 ))}
               </TagGroup>
             </Inline>
@@ -147,26 +137,26 @@ export function IssuePanel() {
                 <Text color="color.text.subtle">Teams:</Text>
                 <TagGroup>
                   {ctx.blastRadius.affectedTeams.map((team) => (
-                    <Tag key={team} text={team} color="purple" />
+                    <Tag key={team} text={team} />
                   ))}
                 </TagGroup>
               </Inline>
             )}
             {ctx.blastRadius.shadowDependents && ctx.blastRadius.shadowDependents.length > 0 && (
               <Text color="color.text.subtle">
-                Shadow (unlinked) dependents: {ctx.blastRadius.shadowDependents.join(', ')}
+                Unlinked dependencies: {ctx.blastRadius.shadowDependents.join(', ')}
               </Text>
             )}
             {ctx.blastRadius.impactedGoals && ctx.blastRadius.impactedGoals.length > 0 && (
               <Text color="color.text.subtle">
-                Impacted Atlassian Goals: {ctx.blastRadius.impactedGoals.join(', ')}
+                Affected goals: {ctx.blastRadius.impactedGoals.join(', ')}
               </Text>
             )}
             {ctx.blastRadius.crossProjectLeverage && ctx.blastRadius.crossProjectLeverage.length > 0 && (
-              <Box xcss={cardStyle}>
+              <Box xcss={sectionDivider}>
                 <Stack space="space.075">
                   <Inline space="space.100" alignBlock="center" shouldWrap>
-                    <Lozenge appearance="moved">CROSS-PROJECT LEVERAGE</Lozenge>
+                    <Heading as="h4" size="xsmall">Effect of resolving this issue</Heading>
                     <Text>
                       Resolving {ctx.blastRadius.rootKey} unblocks{' '}
                       {ctx.blastRadius.crossProjectLeverage
@@ -180,7 +170,7 @@ export function IssuePanel() {
                   {ctx.blastRadius.suggestedUnblockOwners &&
                     ctx.blastRadius.suggestedUnblockOwners.length > 0 && (
                       <Text color="color.text.subtle">
-                        Suggested Teamwork Graph backup owner:{' '}
+                        Suggested backup owner:{' '}
                         {ctx.blastRadius.suggestedUnblockOwners
                           .map((o) => `${o.displayName}${o.teamName ? ` (${o.teamName})` : ''}`)
                           .join(', ')}
@@ -194,18 +184,18 @@ export function IssuePanel() {
       )}
 
       {ctx.relatedRisks.length === 0 ? (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Text>
-            No active delivery risks directly reference {ctx.issueKey || ctx.projectKey}.
+            No active risks reference {ctx.issueKey || ctx.projectKey}.
           </Text>
         </Box>
       ) : (
         <Stack space="space.150">
           <Heading as="h3" size="small">
-            Active Risks ({ctx.relatedRisks.length})
+            Active risks ({ctx.relatedRisks.length})
           </Heading>
           {ctx.relatedRisks.map((risk) => (
-            <Box key={risk.id} xcss={cardStyle}>
+            <Box key={risk.id} xcss={sectionDivider}>
               <Stack space="space.100" alignInline="start">
                 <Inline space="space.100" alignBlock="center" shouldWrap>
                   <SeverityBadge severity={risk.severity} />
@@ -242,9 +232,9 @@ export function IssuePanel() {
       )}
 
       {ctx.linkedPullRequests.length > 0 && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.075">
-            <Heading as="h4" size="xsmall">Teamwork Graph Linked PRs</Heading>
+            <Heading as="h4" size="xsmall">Linked pull requests</Heading>
             {ctx.linkedPullRequests.map((pr) => {
               const safeUrl = toSafeHttpsUrl(pr.url);
               return safeUrl ? (

@@ -14,7 +14,6 @@ import {
   TagGroup,
   Text,
   Toggle,
-  xcss,
 } from '@forge/react';
 import type { SimulatePathToGreenResponse } from '../../resolvers/dashboardResolver';
 import type {
@@ -24,14 +23,7 @@ import type {
   SimulationIntervention,
 } from '../../types';
 import { IMPACT_CHART_PALETTE, VERDICT_LOZENGE_APPEARANCE } from './chartColors';
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.200',
-});
+import { sectionDivider } from './sectionDivider';
 
 const impactAppearance: Record<BlastRadiusResult['impactLevel'], 'removed' | 'moved' | 'inprogress' | 'default'> = {
   critical: 'removed',
@@ -90,9 +82,7 @@ export function BlastRadiusTab({
 
   if (targets.length === 0) {
     return (
-      <Box xcss={cardStyle}>
-        <Text>No cross-project dependency links detected yet. Run Sync now to build the blast radius graph.</Text>
-      </Box>
+      <Text color="color.text.subtle">No dependencies to inspect. Select Sync now to check Jira for links.</Text>
     );
   }
 
@@ -151,12 +141,7 @@ export function BlastRadiusTab({
   return (
     <Stack space="space.250">
       <HorizontalBarChart
-        title={hasDownstream ? 'Blast Radius Hotspots (Downstream Items)' : 'Epic Risk Hotspots (Correlated Risks)'}
-        subtitle={
-          hasDownstream
-            ? 'Total downstream dependent issues affected if the root item slips'
-            : 'Number of active release risks referencing each epic'
-        }
+        title={hasDownstream ? 'Downstream issues by blocker' : 'Risks by epic'}
         data={chartData}
         xAccessor="issue"
         yAccessor="count"
@@ -166,7 +151,7 @@ export function BlastRadiusTab({
       />
 
       <Stack space="space.075">
-        <Label labelFor="blast-radius-epic">Inspect Epic / Issue Blast Radius</Label>
+        <Label labelFor="blast-radius-epic">Issue to inspect</Label>
         <Select
           inputId="blast-radius-epic"
           options={options}
@@ -178,7 +163,7 @@ export function BlastRadiusTab({
         />
       </Stack>
 
-      <Box xcss={cardStyle}>
+      <Box xcss={sectionDivider}>
         <Stack space="space.150">
           <Inline space="space.100" alignBlock="center" shouldWrap>
             <Lozenge appearance={impactAppearance[active.impactLevel]}>
@@ -190,61 +175,28 @@ export function BlastRadiusTab({
           </Inline>
 
           <Stack space="space.100">
-            <Heading as="h4" size="xsmall">Visual Dependency Cascade</Heading>
-            <Inline space="space.150" alignBlock="center" shouldWrap>
-              <Box xcss={cardStyle}>
-                <Stack space="space.050">
-                  <Lozenge appearance="removed">ROOT BLOCKER</Lozenge>
-                  <TagGroup>
-                    <Tag text={active.rootKey} color="red" />
-                  </TagGroup>
-                </Stack>
-              </Box>
-              {cascadeTiers.length === 0 ? (
-                <Text color="color.text.subtle">No downstream cross-project dependencies detected.</Text>
-              ) : (
-                cascadeTiers.map((tier) => (
-                  <Inline key={tier.depth} space="space.100" alignBlock="center">
-                    <Text>→</Text>
-                    <Box xcss={cardStyle}>
-                      <Stack space="space.050">
-                        <Lozenge appearance={tier.depth === 1 ? 'moved' : 'inprogress'}>
-                          {tier.depth === 1
-                            ? 'Hop 1 · Direct'
-                            : tier.depth === 2
-                              ? 'Hop 2 · Secondary'
-                              : `Hop ${tier.depth} · Deep Cascade`}
-                        </Lozenge>
-                        <TagGroup>
-                          {tier.issues.map((issue) => (
-                            <Tag
-                              key={issue}
-                              text={issue}
-                              color={tier.depth === 1 ? 'orange' : 'blue'}
-                            />
-                          ))}
-                        </TagGroup>
-                      </Stack>
-                    </Box>
-                  </Inline>
-                ))
-              )}
-            </Inline>
+            <Heading as="h4" size="xsmall">Downstream dependencies</Heading>
+            {cascadeTiers.length === 0 ? (
+              <Text color="color.text.subtle">No downstream dependencies.</Text>
+            ) : (
+              cascadeTiers.map((tier) => (
+                <Inline key={tier.depth} space="space.100" alignBlock="start" shouldWrap>
+                  <Text size="small" weight="semibold">{tier.depth === 1 ? 'Direct' : `Hop ${tier.depth}`}</Text>
+                  <Text size="small">{tier.issues.join(', ')}</Text>
+                </Inline>
+              ))
+            )}
+            {active.transitiveDependents.length > 0 && (
+              <Text size="small" color="color.text.subtle">
+                {active.transitiveDependents.length} downstream, {active.directDependents.length} direct, {active.maxDepth} levels deep
+              </Text>
+            )}
           </Stack>
-          <Text>
-            Direct dependents ({active.directDependents.length}):{' '}
-            {active.directDependents.length > 0 ? active.directDependents.join(', ') : 'None'}
-          </Text>
-          <Text>
-            Transitive downstream impact ({active.transitiveDependents.length} items across max depth{' '}
-            {active.maxDepth}):{' '}
-            {active.transitiveDependents.length > 0 ? active.transitiveDependents.join(', ') : 'None'}
-          </Text>
           <Inline space="space.100" alignBlock="center" shouldWrap>
             <Text color="color.text.subtle">Affected Projects:</Text>
             <TagGroup>
               {active.affectedProjects.map((proj) => (
-                <Tag key={proj} text={proj} color="blue" />
+                  <Tag key={proj} text={proj} />
               ))}
             </TagGroup>
           </Inline>
@@ -253,16 +205,15 @@ export function BlastRadiusTab({
               <Text color="color.text.subtle">Teamwork Graph Teams:</Text>
               <TagGroup>
                 {active.affectedTeams.map((team) => (
-                  <Tag key={team} text={team} color="purple" />
+                  <Tag key={team} text={team} />
                 ))}
               </TagGroup>
             </Inline>
           )}
           {active.shadowDependents && active.shadowDependents.length > 0 && (
             <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance="inprogress">SHADOW (Unlinked)</Lozenge>
               <Text color="color.text.subtle">
-                Dark-matter dependencies discovered in text/specs: {active.shadowDependents.join(', ')}
+                Unlinked dependencies: {active.shadowDependents.join(', ')}
               </Text>
             </Inline>
           )}
@@ -271,7 +222,7 @@ export function BlastRadiusTab({
               <Text color="color.text.subtle">Impacted Atlassian Goals:</Text>
               <TagGroup>
                 {active.impactedGoals.map((goal) => (
-                  <Tag key={goal} text={goal} color="teal" />
+                  <Tag key={goal} text={goal} />
                 ))}
               </TagGroup>
             </Inline>
@@ -280,15 +231,15 @@ export function BlastRadiusTab({
       </Box>
 
       {(candidates.length > 0 || optimalPlan) && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.150">
             <Inline spread="space-between" space="space.100" alignBlock="center" shouldWrap>
               <Stack space="space.025">
                 <Heading as="h3" size="small">
-                  Path to Green — Counterfactual What-If Simulator
+                  Simulate fixes
                 </Heading>
                 <Text color="color.text.subtle">
-                  Toggle interventions to test score jumps using the real deterministic rules engine (zero Jira writes).
+                  Select fixes to preview how they would change readiness.
                 </Text>
               </Stack>
               {optimalPlan && optimalPlan.steps.length > 0 && (
@@ -297,7 +248,7 @@ export function BlastRadiusTab({
                   isDisabled={simulating}
                   onClick={applyOptimalPath}
                 >
-                  Auto-select Shortest Path to {optimalPlan.targetVerdict}
+                  Select path to {optimalPlan.targetVerdict}
                 </Button>
               )}
             </Inline>
@@ -348,13 +299,13 @@ export function BlastRadiusTab({
       )}
 
       {shadowEdges.length > 0 && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.150">
             <Heading as="h3" size="small">
-              Shadow Dependencies (“Dark Matter” · {shadowEdges.length})
+              Unlinked dependencies ({shadowEdges.length})
             </Heading>
             <Text color="color.text.subtle">
-              Unlinked cross-project dependencies detected inside Jira descriptions or shared Confluence specs. Promote them to real Jira links in 1 click.
+              References found in Jira descriptions and Confluence specs.
             </Text>
             {shadowEdges.slice(0, 5).map((edge) => (
               <Inline
@@ -366,7 +317,6 @@ export function BlastRadiusTab({
               >
                 <Stack space="space.025">
                   <Inline space="space.075" alignBlock="center">
-                    <Lozenge appearance="inprogress">SHADOW</Lozenge>
                     <Text>
                       {edge.source.id} → {edge.target.id}
                     </Text>
@@ -381,7 +331,7 @@ export function BlastRadiusTab({
                     isDisabled={remediating}
                     onClick={() => onPromoteShadow(edge.source.id, edge.target.id, edge.relationship)}
                   >
-                    Promote to Jira Link
+                    Create Jira link
                   </Button>
                 )}
               </Inline>
@@ -391,7 +341,7 @@ export function BlastRadiusTab({
       )}
 
       <DynamicTable
-        caption="Cross-Project Blast Radius Hotspots"
+        caption="Dependency details"
         head={head}
         rows={rows}
         rowsPerPage={8}

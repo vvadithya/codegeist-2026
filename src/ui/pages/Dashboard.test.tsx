@@ -123,7 +123,7 @@ beforeEach(() => {
 
 it('combines severity, category, and status filters and allows clearing them', async () => {
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
+  await screen.findByText('7 risks');
 
   selectFilter('Severity', 'high', 'medium');
   expect(screen.getByText('Showing 6 of 7 risks')).toBeDefined();
@@ -137,7 +137,7 @@ it('combines severity, category, and status filters and allows clearing them', a
 
 it('expands evidence with actual source links and collapses it again', async () => {
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
+  await screen.findByText('7 risks');
   const [evidence] = risk.evidence;
 
   expect(riskCard().queryByRole('link', { name: evidence.title })).toBeNull();
@@ -162,7 +162,7 @@ it('hides the risk immediately and keeps it hidden when refreshing after success
   });
 
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
+  await screen.findByText('7 risks');
   fireEvent.click(riskCard().getByRole('button', { name: 'Dismiss' }));
 
   expect(screen.queryByRole('heading', { name: risk.title })).toBeNull();
@@ -171,7 +171,7 @@ it('hides the risk immediately and keeps it hidden when refreshing after success
 
   await act(async () => finishDismissal());
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-  await screen.findByText('Showing 6 of 6 risks');
+  await screen.findByText('6 risks');
   expect(screen.queryByRole('heading', { name: risk.title })).toBeNull();
 });
 
@@ -181,7 +181,7 @@ it('restores the risk when saving a dismissal fails', async () => {
 
   try {
     render(<Dashboard />);
-    await screen.findByText('Showing 7 of 7 risks');
+    await screen.findByText('7 risks');
     fireEvent.click(riskCard().getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('heading', { name: risk.title })).toBeNull();
     await screen.findByRole('heading', { name: risk.title });
@@ -193,7 +193,7 @@ it('restores the risk when saving a dismissal fails', async () => {
 
 it('acknowledges a risk and makes it available through the acknowledged filter', async () => {
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
+  await screen.findByText('7 risks');
   fireEvent.click(riskCard().getByRole('button', { name: 'Acknowledge' }));
 
   await waitFor(() => expect(riskCard().queryByRole('button', { name: 'Acknowledge' })).toBeNull());
@@ -231,18 +231,18 @@ it('filters via clickable severity summary chips and syncs live data via Sync no
   });
 
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
+  await screen.findByText('7 risks');
   expect(screen.getByText('Sample data')).toBeDefined();
 
   fireEvent.click(screen.getByRole('button', { name: 'Critical: 1' }));
   expect(screen.getByText('Showing 1 of 7 risks')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Critical: 1' }));
-  expect(screen.getByText('Showing 7 of 7 risks')).toBeDefined();
+  expect(screen.getByText('7 risks')).toBeDefined();
 
   fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
   await screen.findByText('Live data');
   expect(invoke).toHaveBeenCalledWith('syncProjectSnapshot');
-  expect(screen.getByText('Showing 1 of 1 risks')).toBeDefined();
+  expect(screen.getByText('1 risk')).toBeDefined();
 });
 
 it('renders Readiness Hero, charts, Blast Radius, remediation modals, search, Demo toggle, and Settings save', async () => {
@@ -293,18 +293,19 @@ it('renders Readiness Hero, charts, Blast Radius, remediation modals, search, De
   });
 
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
+  await screen.findByText('7 risks');
 
-  expect(screen.getByText('Release Readiness: 34/100')).toBeDefined();
-  expect(screen.getByText(/Primary gate blockers:/)).toBeDefined();
+  const readiness = screen.getByRole('heading', { name: 'Release readiness · 34/100' }).closest('section');
+  expect(readiness).not.toBeNull();
+  expect(within(readiness!).getByText(snapshot.readiness!.topReasons[0])).toBeDefined();
 
   // Switch to Analytics & Trends tab -> triggers lazy getDashboardExtras load
   fireEvent.click(screen.getByRole('tab', { name: 'Analytics & Trends' }));
   await screen.findByTestId('line-chart');
   expect(screen.getByTestId('donut-chart')).toBeDefined();
   expect(screen.getAllByTestId('hbar-chart')).toHaveLength(2);
-  expect(screen.getByText('Visual Dependency Cascade')).toBeDefined();
-  expect(screen.getByText('Hop 1 · Direct')).toBeDefined();
+  expect(screen.getByText('Downstream dependencies')).toBeDefined();
+  expect(screen.getByText('MOB-201')).toBeDefined();
   expect(screen.getByTestId('dynamic-table')).toBeDefined();
 
   // Search filters risk list
@@ -488,24 +489,24 @@ it('renders change delta, forecast, interactive Path-to-Green simulator, and 1-c
   });
 
   render(<Dashboard />);
-  await screen.findByText('Showing 7 of 7 risks');
-  expect(screen.getByText('+1 new risks')).toBeDefined();
+  await screen.findByText('7 risks');
+  expect(screen.getByText('1 new since last sync')).toBeDefined();
   expect(screen.getByText('1 resolved')).toBeDefined();
 
   fireEvent.click(screen.getByRole('tab', { name: 'Blast Radius' }));
-  await screen.findByText('Predictive Release Weather Forecast');
-  expect(screen.getByText('Path to Green — Counterfactual What-If Simulator')).toBeDefined();
-  expect(screen.getByText(/Shadow Dependencies/)).toBeDefined();
+  await screen.findByText('Release forecast');
+  expect(screen.getByText('Simulate fixes')).toBeDefined();
+  expect(screen.getByRole('heading', { name: /^Unlinked dependencies/ })).toBeDefined();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Auto-select Shortest Path to SHIP' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Select path to SHIP' }));
   await screen.findByText('Simulated: SHIP (84/100)');
 
-  fireEvent.click(screen.getByRole('button', { name: 'Promote to Jira Link' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create Jira link' }));
   await screen.findByText(/Promoted Shadow Dependency to Jira link/);
-  expect(screen.getByText(/AUDIT CHAIN VERIFIED ✓/)).toBeDefined();
-  expect(screen.getByText(/Workflow Gate & Break-Glass Policy/)).toBeDefined();
+  expect(screen.getByText(/Verified/)).toBeDefined();
+  expect(screen.getByRole('heading', { name: 'Release gate' })).toBeDefined();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Run Release Pre-Mortem' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Run pre-mortem' }));
   await screen.findByText('OAuth token signing failure');
 
   fireEvent.click(screen.getByRole('button', { name: 'Issue Release Passport' }));

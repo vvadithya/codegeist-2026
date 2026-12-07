@@ -15,20 +15,12 @@ import {
   Spinner,
   Stack,
   Text,
-  xcss,
 } from '@forge/react';
 import type { DashboardFunctions, PortfolioOverview } from '../../resolvers/dashboardResolver';
 import { VERDICT_CHART_PALETTE, VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
+import { sectionDivider } from '../components/sectionDivider';
 
 const invoke = makeInvoke<DashboardFunctions>();
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.200',
-});
 
 export function PortfolioPage() {
   const [overview, setOverview] = useState<PortfolioOverview | null>(null);
@@ -143,12 +135,7 @@ export function PortfolioPage() {
   return (
     <Stack space="space.300">
       <Inline spread="space-between" space="space.200" alignBlock="center" shouldWrap>
-        <Stack space="space.050">
-          <Heading as="h1" size="large">Cross-Project Risk Radar — Portfolio</Heading>
-          <Text color="color.text.subtle">
-            Org-wide Release Readiness Gate across Jira, Confluence, and Teamwork Graph
-          </Text>
-        </Stack>
+        <Heading as="h1" size="large">Risk Radar Portfolio</Heading>
         <Inline space="space.100">
           <Button appearance="primary" onClick={() => void handleSyncAll()} isDisabled={syncingAll}>
             {syncingAll ? 'Syncing All…' : 'Sync All Projects'}
@@ -160,27 +147,27 @@ export function PortfolioPage() {
       </Inline>
 
       <Inline space="space.200" shouldWrap>
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.050">
-            <Text color="color.text.subtle">Avg Portfolio Readiness</Text>
+            <Text color="color.text.subtle">Average readiness</Text>
             <Heading as="h3" size="medium">{overview.averageReadiness}/100</Heading>
           </Stack>
         </Box>
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.050">
-            <Text color="color.text.subtle">HOLD Gates</Text>
+            <Text color="color.text.subtle">Hold</Text>
             <Heading as="h3" size="medium">{overview.holdCount}</Heading>
           </Stack>
         </Box>
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.050">
-            <Text color="color.text.subtle">CAUTION Gates</Text>
+            <Text color="color.text.subtle">Caution</Text>
             <Heading as="h3" size="medium">{overview.cautionCount}</Heading>
           </Stack>
         </Box>
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.050">
-            <Text color="color.text.subtle">SHIP Ready</Text>
+            <Text color="color.text.subtle">Ship</Text>
             <Heading as="h3" size="medium">{overview.shipCount}</Heading>
           </Stack>
         </Box>
@@ -197,21 +184,20 @@ export function PortfolioPage() {
         </SectionMessage>
       )}
       {overview.discoveredUnsyncedProjects.length > 0 && (
-        <SectionMessage appearance="information" title="Discovered Jira projects not yet synced">
+        <SectionMessage appearance="information" title="Projects awaiting sync">
           <Text>
-            Synced snapshots stay saved automatically. Click Sync All Projects to evaluate the next batch (up to 4 per click):{' '}
+            Select Sync All Projects to sync the next batch:{' '}
             {overview.discoveredUnsyncedProjects.join(', ')}
           </Text>
         </SectionMessage>
       )}
 
       {overview.bottlenecks && overview.bottlenecks.length > 0 && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.100">
             <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance="removed">ORG BOTTLENECK LEADERBOARD</Lozenge>
               <Heading as="h3" size="small">
-                Highest-Leverage Cross-Project Blockers
+                Cross-project bottlenecks
               </Heading>
               {typeof overview.shadowDependenciesCount === 'number' && overview.shadowDependenciesCount > 0 && (
                 <Lozenge appearance="inprogress">
@@ -236,8 +222,7 @@ export function PortfolioPage() {
 
       {chartData.length > 0 && (
         <BarChart
-          title="Release Readiness Score by Project"
-          subtitle="0–100 score (SHIP >= 80, CAUTION >= 50, HOLD < 50)"
+          title="Readiness by project"
           data={chartData}
           xAccessor="project"
           yAccessor="readiness"
@@ -248,7 +233,7 @@ export function PortfolioPage() {
       )}
 
       <DynamicTable
-        caption="Portfolio Release Risk Matrix"
+        caption="Projects"
         head={head}
         rows={rows}
         rowsPerPage={10}

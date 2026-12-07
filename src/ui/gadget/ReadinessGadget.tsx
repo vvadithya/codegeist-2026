@@ -11,27 +11,17 @@ import {
   Label,
   Link,
   Lozenge,
-  ProgressBar,
   SectionMessage,
   Select,
   Spinner,
   Stack,
   Text,
-  xcss,
 } from '@forge/react';
 import type { DashboardFunctions, PortfolioOverview } from '../../resolvers/dashboardResolver';
 import { VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
-import { SeverityBadge } from '../components/SeverityBadge';
+import { sectionDivider } from '../components/sectionDivider';
 
 const invoke = makeInvoke<DashboardFunctions>();
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.150',
-});
 
 export function ReadinessGadget() {
   const [overview, setOverview] = useState<PortfolioOverview | null>(null);
@@ -68,14 +58,14 @@ export function ReadinessGadget() {
     return (
       <Inline space="space.100" alignBlock="center">
         <Spinner label="Loading widget" />
-        <Text>Loading Release Readiness…</Text>
+        <Text>Loading readiness…</Text>
       </Inline>
     );
   }
 
   if (error || !overview || overview.projects.length === 0) {
     return (
-      <SectionMessage appearance="error" title="Release Readiness unavailable">
+      <SectionMessage appearance="error" title="Readiness unavailable">
         <Button onClick={() => void loadWidget()}>Retry</Button>
       </SectionMessage>
     );
@@ -112,40 +102,31 @@ export function ReadinessGadget() {
         </Button>
       </Inline>
 
-      <Box xcss={cardStyle}>
+      <Box xcss={sectionDivider}>
         <Stack space="space.100">
           <Inline space="space.100" alignBlock="center" shouldWrap>
             <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[active.readiness.verdict]}>
               {active.readiness.verdict}
             </Lozenge>
-            <Heading as="h3" size="small">
-              {active.projectKey} Readiness: {active.readiness.score}/100
-            </Heading>
+            <Heading as="h3" size="small">{active.projectKey} · {active.readiness.score}/100</Heading>
           </Inline>
-          <ProgressBar
-            ariaLabel="Widget readiness score"
-            value={Math.max(0, Math.min(1, active.readiness.score / 100))}
-            appearance={active.readiness.verdict === 'SHIP' ? 'success' : 'default'}
-          />
+          {active.source === 'sample' && <Text size="small" color="color.text.subtle">Sample data</Text>}
           <Inline space="space.100" shouldWrap>
-            <SeverityBadge severity="critical" />
-            <Text>{active.criticalCount}</Text>
-            <SeverityBadge severity="high" />
-            <Text>{active.highCount}</Text>
-            <SeverityBadge severity="medium" />
-            <Text>{active.mediumCount}</Text>
+            <Text size="small">{active.criticalCount} critical</Text>
+            <Text size="small">{active.highCount} high</Text>
+            <Text size="small">{active.mediumCount} medium</Text>
           </Inline>
         </Stack>
       </Box>
 
       <Stack space="space.075">
-        <Text color="color.text.subtle">Top Gate Signals</Text>
+        <Heading as="h4" size="xsmall">Readiness factors</Heading>
         {active.readiness.topReasons.slice(0, 3).map((reason) => (
-          <Text key={reason}>• {reason}</Text>
+          <Text key={reason}>{reason}</Text>
         ))}
         {active.teams.length > 0 && (
           <Text color="color.text.subtle">
-            Teamwork Graph Teams: {active.teams.join(', ')}
+            Teams: {active.teams.join(', ')}
           </Text>
         )}
         {safeSiteUrl ? (
@@ -153,11 +134,11 @@ export function ReadinessGadget() {
             href={`${safeSiteUrl}/browse/${encodeURIComponent(active.projectKey)}`}
             openNewTab
           >
-            Open {active.projectKey} in Jira for full Risk Radar remediation
+            Open {active.projectKey} in Jira
           </Link>
         ) : (
           <Text color="color.text.subtle">
-            Open Risk Radar in the {active.projectKey} project sidebar for full remediation.
+            Open the Risk Radar tab in {active.projectKey}.
           </Text>
         )}
       </Stack>

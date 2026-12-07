@@ -31,16 +31,3 @@ export const SEVERITY_CHART_PALETTE = [
 ];
 
 export const TREND_CHART_PALETTE = ['#0C66E4'];
-
-export const CATEGORY_CHART_PALETTE = [
-  '#0C66E4',
-  '#1D7AFC',
-  '#227D9B',
-  '#2898BD',
-  '#6E5DC6',
-  '#8270DB',
-  '#E56910',
-  '#E2483D',
-  '#758195',
-  '#BF2600',
-];

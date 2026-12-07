@@ -55,8 +55,10 @@ export const RiskList = memo(function RiskList({
 
   return (
     <Stack space="space.200">
-      <Text color="color.text.subtle">
-        Showing {visibleRisks.length} of {risks.length} risks
+      <Text size="small" color="color.text.subtle">
+        {visibleRisks.length === risks.length
+          ? `${risks.length} ${risks.length === 1 ? 'risk' : 'risks'}`
+          : `Showing ${visibleRisks.length} of ${risks.length} risks`}
       </Text>
       {visibleRisks.map((risk) => (
         <RiskCard

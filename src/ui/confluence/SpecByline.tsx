@@ -16,7 +16,6 @@ import {
   Tag,
   TagGroup,
   Text,
-  xcss,
 } from '@forge/react';
 import type { SemanticSpecDriftResult } from '../../functions/ai/forgeLlmClient';
 import type {
@@ -25,24 +24,17 @@ import type {
 } from '../../resolvers/dashboardResolver';
 import { toSafeHttpsUrl } from '../../risk/rules/shared';
 import { SeverityBadge } from '../components/SeverityBadge';
+import { sectionDivider } from '../components/sectionDivider';
 
 const invoke = makeInvoke<DashboardFunctions>();
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.150',
-});
 
 const statusBadge: Record<
   ConfluencePageRiskContext['status'],
   { label: string; appearance: 'removed' | 'success' | 'default' }
 > = {
-  AT_RISK: { label: 'DRIFT DETECTED', appearance: 'removed' },
-  HEALTHY: { label: 'SPEC UP TO DATE', appearance: 'success' },
-  UNSYNCED: { label: 'SYNC REQUIRED', appearance: 'default' },
+  AT_RISK: { label: 'Drift detected', appearance: 'removed' },
+  HEALTHY: { label: 'Spec up to date', appearance: 'success' },
+  UNSYNCED: { label: 'Sync required', appearance: 'default' },
 };
 
 export function SpecByline() {
@@ -116,7 +108,7 @@ export function SpecByline() {
     return (
       <Inline space="space.100" alignBlock="center">
         <Spinner label="Checking spec status" />
-        <Text>Checking Risk Radar status…</Text>
+        <Text>Checking spec status…</Text>
       </Inline>
     );
   }
@@ -136,17 +128,15 @@ export function SpecByline() {
       <Inline spread="space-between" space="space.100" alignBlock="center" shouldWrap>
         <Inline space="space.100" alignBlock="center" shouldWrap>
           <Lozenge appearance={badge.appearance}>{badge.label}</Lozenge>
-          <Lozenge appearance={ctx.source === 'live' ? 'success' : 'default'}>
-            {ctx.source === 'live' ? 'Live data' : 'Sample data'}
-          </Lozenge>
+          {ctx.source === 'sample' && <Text size="small" color="color.text.subtle">Sample data</Text>}
           {ctx.teamworkGraphConnected && (
-            <Lozenge appearance="inprogress">Teamwork Graph: Connected</Lozenge>
+            <Text size="small" color="color.text.subtle">Teamwork Graph connected</Text>
           )}
         </Inline>
         <Inline space="space.100">
           {ctx.contentId && (
             <Button appearance="primary" isDisabled={auditing || syncingPatch} onClick={() => void handleAuditDrift()}>
-              {auditing ? 'Auditing Drift…' : 'Audit Semantic Drift'}
+              {auditing ? 'Checking…' : 'Check for spec drift'}
             </Button>
           )}
           <Button appearance="subtle" onClick={() => void loadByline()}>
@@ -162,26 +152,26 @@ export function SpecByline() {
       )}
 
       {driftAudit && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.100">
             <Inline space="space.100" alignBlock="center" shouldWrap>
               <Lozenge appearance={driftAudit.driftLevel === 'HIGH' ? 'removed' : driftAudit.driftLevel === 'MEDIUM' ? 'moved' : 'success'}>
-                {driftAudit.driftLevel} SEMANTIC DRIFT
+                {driftAudit.driftLevel} drift
               </Lozenge>
-              <Lozenge appearance="inprogress">
-                {driftAudit.aiPowered ? 'Forge Claude AI' : 'Deterministic Diff'}
-              </Lozenge>
+              <Text size="small" color="color.text.subtle">
+                {driftAudit.aiPowered ? 'AI-generated analysis' : 'Rule-based comparison'}
+              </Text>
             </Inline>
             <Text>{driftAudit.summary}</Text>
             {driftAudit.mismatches.map((m) => (
-              <Text key={m} color="color.text.subtle">• {m}</Text>
+              <Text key={m} color="color.text.subtle">{m}</Text>
             ))}
             <Button
               appearance="subtle"
               isDisabled={syncingPatch}
               onClick={() => void handleAppendPatch()}
             >
-              {syncingPatch ? 'Updating Page…' : 'Append Sync Update to Page'}
+              {syncingPatch ? 'Updating…' : 'Add update to page'}
             </Button>
           </Stack>
         </Box>
@@ -198,23 +188,23 @@ export function SpecByline() {
 
       {ctx.pageOwner && (
         <Text color="color.text.subtle">
-          Teamwork Graph Page Owner: {ctx.pageOwner.displayName}
+          Page owner: {ctx.pageOwner.displayName}
         </Text>
       )}
 
       {ctx.owningTeams && ctx.owningTeams.length > 0 && (
         <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Text color="color.text.subtle">Owning Atlassian Teams:</Text>
+          <Text color="color.text.subtle">Owning teams:</Text>
           <TagGroup>
             {ctx.owningTeams.map((team) => (
-              <Tag key={team} text={team} color="purple" />
+              <Tag key={team} text={team} />
             ))}
           </TagGroup>
         </Inline>
       )}
 
       {ctx.relatedRisks.length === 0 ? (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Text>
             {ctx.status === 'HEALTHY'
               ? ctx.monitoredProjectCount > 0
@@ -232,10 +222,10 @@ export function SpecByline() {
       ) : (
         <Stack space="space.150">
           <Heading as="h3" size="small">
-            Correlated Jira Risks ({ctx.relatedRisks.length})
+            Related Jira risks ({ctx.relatedRisks.length})
           </Heading>
           {ctx.relatedRisks.map((risk) => (
-            <Box key={risk.id} xcss={cardStyle}>
+            <Box key={risk.id} xcss={sectionDivider}>
               <Stack space="space.075">
                 <Inline space="space.100" alignBlock="center">
                   <SeverityBadge severity={risk.severity} />
@@ -250,9 +240,9 @@ export function SpecByline() {
           ))}
 
           {ctx.linkedEpics.length > 0 && (
-            <Box xcss={cardStyle}>
+            <Box xcss={sectionDivider}>
               <Stack space="space.050">
-                <Text color="color.text.subtle">Drifting Jira Epics:</Text>
+                <Text color="color.text.subtle">Linked Jira epics:</Text>
                 {ctx.linkedEpics.map((epic) => {
                   const safeUrl = toSafeHttpsUrl(epic.url);
                   return safeUrl ? (

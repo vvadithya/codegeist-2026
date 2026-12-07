@@ -136,7 +136,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<PortfolioPage />);
-    await screen.findByText('Cross-Project Risk Radar — Portfolio');
+    await screen.findByText('Risk Radar Portfolio');
     expect(screen.getByText('67/100')).toBeDefined();
     expect(screen.getByTestId('bar-chart')).toBeDefined();
     expect(screen.getByTestId('bar-chart').getAttribute('data-palette')).toBe(
@@ -190,7 +190,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<IssuePanel />);
-    await screen.findByText(/HIGH BLAST RADIUS/);
+    await screen.findByText('HIGH IMPACT');
     expect(screen.getByText(/MOB-201, MOB-203/)).toBeDefined();
     expect(screen.getByRole('link', { name: /feat: API v3 gateway/ })).toBeDefined();
 
@@ -204,17 +204,17 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     invoke.mockResolvedValue({ ...mockOverview, siteUrl: 'https://one-atlas-glbw.atlassian.net' });
 
     render(<ReadinessGadget />);
-    await screen.findByText('MOBL Readiness: 48/100');
-    expect(screen.getByText('Teamwork Graph Teams: Mobile Apps')).toBeDefined();
+    await screen.findByText('MOBL · 48/100');
+    expect(screen.getByText('Teams: Mobile Apps')).toBeDefined();
     const initialLink = screen.getByRole('link', {
-      name: 'Open MOBL in Jira for full Risk Radar remediation',
+      name: 'Open MOBL in Jira',
     });
     expect(initialLink.getAttribute('href')).toBe('https://one-atlas-glbw.atlassian.net/browse/MOBL');
 
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'PLAT' } });
-    await waitFor(() => expect(screen.getByText('PLAT Readiness: 85/100')).toBeDefined());
+    await waitFor(() => expect(screen.getByText('PLAT · 85/100')).toBeDefined());
     const switchedLink = screen.getByRole('link', {
-      name: 'Open PLAT in Jira for full Risk Radar remediation',
+      name: 'Open PLAT in Jira',
     });
     expect(switchedLink.getAttribute('href')).toBe('https://one-atlas-glbw.atlassian.net/browse/PLAT');
   });
@@ -223,10 +223,10 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     invoke.mockResolvedValue({ ...mockOverview, siteUrl: undefined });
 
     render(<ReadinessGadget />);
-    await screen.findByText('MOBL Readiness: 48/100');
+    await screen.findByText('MOBL · 48/100');
     expect(screen.queryByRole('link')).toBeNull();
     expect(
-      screen.getByText('Open Risk Radar in the MOBL project sidebar for full remediation.'),
+      screen.getByText('Open the Risk Radar tab in MOBL.'),
     ).toBeDefined();
   });
 
@@ -242,8 +242,8 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     const { unmount } = render(<SpecByline />);
-    await screen.findByText('DRIFT DETECTED');
-    expect(screen.getByText('Teamwork Graph Page Owner: Alice Chen')).toBeDefined();
+    await screen.findByText('Drift detected');
+    expect(screen.getByText('Page owner: Alice Chen')).toBeDefined();
     expect(screen.getByRole('link', { name: 'PLAT-123' }).getAttribute('href')).toBe(
       'https://company.atlassian.net/browse/PLAT-123',
     );
@@ -259,7 +259,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<SpecByline />);
-    await screen.findByText('SPEC UP TO DATE');
+    await screen.findByText('Spec up to date');
     expect(screen.getByText(/across 2 synced projects/)).toBeDefined();
   });
 
@@ -271,7 +271,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     render(<PortfolioPage />);
     await screen.findByText('Couldn’t load portfolio');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Cross-Project Risk Radar — Portfolio');
+    await screen.findByText('Risk Radar Portfolio');
   });
 
   it('allows posting cited Jira alert comments from IssuePanel', async () => {
@@ -291,7 +291,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<IssuePanel />);
-    await screen.findByText('Active Risks (1)');
+    await screen.findByText('Active risks (1)');
     fireEvent.click(screen.getByRole('button', { name: 'Post Alert' }));
     expect(screen.getByRole('dialog')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Post Alert Comment' }));
@@ -305,7 +305,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
   it('renders ReadinessGadget unavailable fallback when overview has 0 projects or errors', async () => {
     invoke.mockResolvedValueOnce({ ...mockOverview, projects: [] });
     render(<ReadinessGadget />);
-    await screen.findByText('Release Readiness unavailable');
+    await screen.findByText('Readiness unavailable');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
   });
 
@@ -320,7 +320,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<SpecByline />);
-    await screen.findByText('SYNC REQUIRED');
+    await screen.findByText('Sync required');
     expect(screen.getByText(/Sync a Jira project in Risk Radar/)).toBeDefined();
   });
 
@@ -340,8 +340,8 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<SpecByline />);
-    await screen.findByText('SPEC UP TO DATE');
-    expect(screen.getByText('Teamwork Graph: Connected')).toBeDefined();
+    await screen.findByText('Spec up to date');
+    expect(screen.getByText('Teamwork Graph connected')).toBeDefined();
     expect(screen.getByText('Mobile Checkout Architecture · Updated 2d ago')).toBeDefined();
     expect(screen.getByText('Mobile Core')).toBeDefined();
     expect(screen.getByText(/passes live spec freshness checks/)).toBeDefined();
@@ -384,7 +384,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     const { unmount } = render(<IssuePanel />);
-    await screen.findByText('CROSS-PROJECT LEVERAGE');
+    await screen.findByText('Effect of resolving this issue');
     expect(screen.getByText(/Resolving LEO-9 unblocks MOBL \+37 pts/)).toBeDefined();
     expect(screen.getByText(/Alice Chen \(Core Platform\)/)).toBeDefined();
     unmount();
@@ -405,7 +405,7 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<PortfolioPage />);
-    await screen.findByText('ORG BOTTLENECK LEADERBOARD');
+    await screen.findByText('Cross-project bottlenecks');
     expect(screen.getByText('3 Shadow Dependencies')).toBeDefined();
     expect(screen.getByText(/LEO blocks MOBL, PLAT/)).toBeDefined();
   });
@@ -444,8 +444,8 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     const { unmount } = render(<ReleaseReadinessMacro />);
-    await screen.findByText('MOBL Release Readiness: 23/100');
-    expect(screen.getByText(/Shortest Path to SHIP: Resolve LEO-9/)).toBeDefined();
+    await screen.findByText('MOBL readiness · 23/100');
+    expect(screen.getByText(/Path to SHIP: Resolve LEO-9/)).toBeDefined();
     expect(screen.getByText('Mobile Core')).toBeDefined();
     unmount();
 
@@ -480,11 +480,11 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     });
 
     render(<SpecByline />);
-    await screen.findByText('DRIFT DETECTED');
-    fireEvent.click(screen.getByRole('button', { name: 'Audit Semantic Drift' }));
-    await screen.findByText('HIGH SEMANTIC DRIFT');
+    await screen.findByText('Drift detected');
+    fireEvent.click(screen.getByRole('button', { name: 'Check for spec drift' }));
+    await screen.findByText('HIGH drift');
     expect(screen.getByText(/MOBL-5 switched to WebSockets/)).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Append Sync Update to Page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add update to page' }));
     await screen.findByText(/Appended spec sync update/);
   });
 });

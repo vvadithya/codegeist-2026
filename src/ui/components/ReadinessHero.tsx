@@ -4,7 +4,6 @@ import {
   Heading,
   Inline,
   Lozenge,
-  ProgressBar,
   Stack,
   Text,
   xcss,
@@ -15,12 +14,10 @@ import type { PathToGreenPlan } from '../../types';
 import { VERDICT_LOZENGE_APPEARANCE } from './chartColors';
 
 const heroStyle = xcss({
-  backgroundColor: 'elevation.surface.raised',
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.medium',
-  padding: 'space.250',
+  borderBottomColor: 'color.border',
+  borderBottomStyle: 'solid',
+  borderBottomWidth: 'border.width',
+  paddingBlockEnd: 'space.200',
 });
 
 interface ReadinessHeroProps {
@@ -57,33 +54,30 @@ export function ReadinessHero({
 
   const twgTeamsCount = snapshot.teamworkGraph?.teams?.length ?? 0;
   const twgConnected = Boolean(snapshot.teamworkGraph?.available);
-  const deltaText =
-    readiness.deltaFromPrevious === null
-      ? null
-      : readiness.deltaFromPrevious > 0
-        ? `+${readiness.deltaFromPrevious} vs previous sync`
-        : readiness.deltaFromPrevious < 0
-          ? `${readiness.deltaFromPrevious} vs previous sync`
-          : 'No change vs previous sync';
+  const scoreChange = readiness.deltaFromPrevious;
+  const changes = snapshot.changeDelta;
 
   return (
     <Box xcss={heroStyle}>
       <Stack space="space.150">
-        <Inline spread="space-between" space="space.200" alignBlock="center" shouldWrap>
-          <Inline space="space.150" alignBlock="center" shouldWrap>
-            {!isUnsynced && <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>{readiness.verdict}</Lozenge>}
-            <Heading as="h2" size="medium">
-              {isUnsynced ? 'Release readiness unavailable' : `Release Readiness: ${readiness.score}/100`}
-            </Heading>
-            <Lozenge appearance={isLive ? 'success' : 'default'}>
-              {isUnsynced ? 'Not synced' : isLive ? 'Live data' : 'Sample data'}
-            </Lozenge>
-            <Lozenge appearance={twgConnected ? 'inprogress' : 'default'}>
-              {twgConnected
-                ? `Teamwork Graph: Connected (${twgTeamsCount} teams)`
-                : 'Teamwork Graph: Ready on Sync'}
-            </Lozenge>
-          </Inline>
+        <Inline spread="space-between" space="space.200" alignBlock="start" shouldWrap>
+          <Stack space="space.050">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Heading as="h2" size="medium">
+                {isUnsynced ? 'Release readiness unavailable' : `Release readiness · ${readiness.score}/100`}
+              </Heading>
+              {!isUnsynced && (
+                <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>{readiness.verdict}</Lozenge>
+              )}
+            </Inline>
+            {!isUnsynced && (
+              <Inline space="space.100" shouldWrap>
+                <Text size="small" color="color.text.subtle">{snapshot.projectKey}</Text>
+                <Text size="small" color="color.text.subtle">{isLive ? 'Live data' : 'Sample data'}</Text>
+                <Text size="small" color="color.text.subtle">Updated {computedAt} UTC</Text>
+              </Inline>
+            )}
+          </Stack>
           <Inline space="space.100" shouldWrap>
             <Button appearance="primary" onClick={onSyncNow} isDisabled={isBusy}>
               {syncing ? 'Syncing…' : 'Sync now'}
@@ -102,51 +96,34 @@ export function ReadinessHero({
           </Inline>
         </Inline>
 
-        {!isUnsynced && <ProgressBar
-          ariaLabel="Release readiness score"
-          value={Math.max(0, Math.min(1, readiness.score / 100))}
-          appearance={readiness.verdict === 'SHIP' ? 'success' : 'default'}
-        />}
-
-        {!isUnsynced && readiness.topReasons.length > 0 && (
-          <Text color="color.text.subtle">
-            {readiness.verdict === 'SHIP'
-              ? `Gate status: ${readiness.topReasons[0]}`
-              : `Primary gate blockers: ${readiness.topReasons.slice(0, 2).join(' · ')}`}
-          </Text>
-        )}
-
-        {snapshot.changeDelta &&
-          (snapshot.changeDelta.newRiskIds.length > 0 ||
-            snapshot.changeDelta.resolvedRiskIds.length > 0) && (
-            <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Text color="color.text.subtle">Since previous sync:</Text>
-              {snapshot.changeDelta.newRiskIds.length > 0 && (
-                <Lozenge appearance="removed">+{snapshot.changeDelta.newRiskIds.length} new risks</Lozenge>
+        {isUnsynced ? (
+          <Text color="color.text.subtle">Sync {snapshot.projectKey} to calculate its readiness.</Text>
+        ) : (
+          <Stack space="space.050">
+            <Inline space="space.150" shouldWrap>
+              <Text size="small" weight="medium">
+                {readiness.blockingCount} {readiness.blockingCount === 1 ? 'blocking risk' : 'blocking risks'}
+              </Text>
+              {twgConnected && <Text size="small" color="color.text.subtle">Teams in graph: {twgTeamsCount}</Text>}
+              {scoreChange !== null && scoreChange !== 0 && (
+                <Text size="small" color="color.text.subtle">{scoreChange > 0 ? '+' : ''}{scoreChange} points since last sync</Text>
               )}
-              {snapshot.changeDelta.resolvedRiskIds.length > 0 && (
-                <Lozenge appearance="success">{snapshot.changeDelta.resolvedRiskIds.length} resolved</Lozenge>
+              {changes && changes.newRiskIds.length > 0 && (
+                <Text size="small" color="color.text.subtle">{changes.newRiskIds.length} new since last sync</Text>
+              )}
+              {changes && changes.resolvedRiskIds.length > 0 && (
+                <Text size="small" color="color.text.subtle">{changes.resolvedRiskIds.length} resolved</Text>
               )}
             </Inline>
-          )}
-
-        {!isUnsynced && optimalPlan && optimalPlan.steps.length > 0 && (
-          <Text color="color.text.subtle">
-            Shortest Path to {optimalPlan.targetVerdict}: complete {optimalPlan.steps.length} item(s) to move{' '}
-            {optimalPlan.baselineVerdict} ({optimalPlan.baselineScore}) → {optimalPlan.projectedVerdict} (
-            {optimalPlan.projectedScore}/100, +{optimalPlan.totalScoreDelta} pts).
-          </Text>
+            {readiness.topReasons[0] && <Text>{readiness.topReasons[0]}</Text>}
+            {optimalPlan && optimalPlan.steps.length > 0 && (
+              <Text size="small" color="color.text.subtle">
+                {optimalPlan.steps.length} {optimalPlan.steps.length === 1 ? 'change' : 'changes'} could bring the score to{' '}
+                {optimalPlan.projectedScore}/100 ({optimalPlan.projectedVerdict}).
+              </Text>
+            )}
+          </Stack>
         )}
-
-        {isUnsynced ? (
-          <Text color="color.text.subtle">Sync {snapshot.projectKey} to calculate release readiness from Jira data.</Text>
-        ) : <Inline spread="space-between" space="space.200" shouldWrap>
-          <Text color="color.text.subtle">
-            {snapshot.projectKey} · Computed {computedAt} UTC · Trend: {snapshot.summary.trend} ·{' '}
-            {readiness.blockingCount} blocking risks
-          </Text>
-          {deltaText && <Text color="color.text.subtle">{deltaText}</Text>}
-        </Inline>}
       </Stack>
     </Box>
   );

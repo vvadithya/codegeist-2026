@@ -74,7 +74,7 @@ export function RemediationModal({
         <Modal onClose={onClose} width="medium">
           <ModalHeader>
             <ModalTitle>
-              {mode === 'task' ? 'Create Mitigation Jira Task' : 'Post Cited Risk Alert Comment'}
+              {mode === 'task' ? 'Create mitigation task' : 'Post a risk alert'}
             </ModalTitle>
           </ModalHeader>
           <ModalBody>
@@ -91,7 +91,7 @@ export function RemediationModal({
                   onChange={(event) => setTaskSummary(readInputValue(event))}
                 />
                 <Text color="color.text.subtle">
-                  All {risk.evidence.length} evidence citations will be attached to the Jira Task description.
+                  Evidence links go in the task description.
                 </Text>
               </Stack>
             ) : (

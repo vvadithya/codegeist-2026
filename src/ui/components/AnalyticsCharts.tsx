@@ -9,7 +9,6 @@ import {
   Lozenge,
   Stack,
   Text,
-  xcss,
 } from '@forge/react';
 import type { ReleasePreMortemResult } from '../../functions/ai/forgeLlmClient';
 import type { DashboardSnapshot } from '../../resolvers/dashboardResolver';
@@ -23,19 +22,11 @@ import type {
   RiskSeverity,
 } from '../../types';
 import {
-  CATEGORY_CHART_PALETTE,
   SEVERITY_CHART_PALETTE,
   TREND_CHART_PALETTE,
   VERDICT_LOZENGE_APPEARANCE,
 } from './chartColors';
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.200',
-});
+import { sectionDivider } from './sectionDivider';
 
 const SEVERITIES: RiskSeverity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
@@ -79,6 +70,10 @@ export function AnalyticsCharts({
   runningPreMortem = false,
   onRunPreMortem,
 }: AnalyticsChartsProps) {
+  if (snapshot.source === 'unsynced') {
+    return <Text color="color.text.subtle">Sync {snapshot.projectKey} to see readiness trends and risk counts.</Text>;
+  }
+
   const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
   const crossProjectCount = new Set(
     snapshot.risks.flatMap((r) => r.affectedProjects).filter((p) => p !== snapshot.projectKey),
@@ -105,62 +100,41 @@ export function AnalyticsCharts({
 
   return (
     <Stack space="space.300">
-      <Inline space="space.200" shouldWrap>
-        <Box xcss={cardStyle}>
-          <Stack space="space.050">
-            <Text color="color.text.subtle">Readiness Score</Text>
-            <Heading as="h3" size="medium">{readiness.score}/100 ({readiness.verdict})</Heading>
+      <Inline space="space.300" shouldWrap>
+        <Stack space="space.025">
+          <Text size="small" color="color.text.subtle">Blocking risks</Text>
+          <Text weight="semibold">{readiness.blockingCount}</Text>
+        </Stack>
+        <Stack space="space.025">
+          <Text size="small" color="color.text.subtle">Other projects affected</Text>
+          <Text weight="semibold">{crossProjectCount}</Text>
+        </Stack>
+        {snapshot.teamworkGraph?.available && (
+          <Stack space="space.025">
+            <Text size="small" color="color.text.subtle">Teams in graph</Text>
+            <Text weight="semibold">{teamsCount}</Text>
           </Stack>
-        </Box>
-        <Box xcss={cardStyle}>
-          <Stack space="space.050">
-            <Text color="color.text.subtle">Blocking Risks (Crit/High)</Text>
-            <Heading as="h3" size="medium">{readiness.blockingCount}</Heading>
-          </Stack>
-        </Box>
-        <Box xcss={cardStyle}>
-          <Stack space="space.050">
-            <Text color="color.text.subtle">Linked Projects Impacted</Text>
-            <Heading as="h3" size="medium">{crossProjectCount}</Heading>
-          </Stack>
-        </Box>
-        <Box xcss={cardStyle}>
-          <Stack space="space.050">
-            <Text color="color.text.subtle">Teamwork Graph Teams</Text>
-            <Heading as="h3" size="medium">{teamsCount}</Heading>
-          </Stack>
-        </Box>
+        )}
       </Inline>
 
       {forecast && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.075">
             <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Heading as="h3" size="small">Release forecast</Heading>
               <Lozenge appearance={FORECAST_APPEARANCE[forecast.status]}>
-                {forecast.status === 'at_risk'
-                  ? 'FORECAST: AT RISK'
-                  : forecast.status === 'watch'
-                    ? 'FORECAST: WATCH'
-                    : 'FORECAST: ON TRACK'}
+                {forecast.status === 'at_risk' ? 'At risk' : forecast.status === 'watch' ? 'Watch' : 'On track'}
               </Lozenge>
-              <Heading as="h3" size="small">
-                Predictive Release Weather Forecast
-              </Heading>
             </Inline>
             <Text>{forecast.headline}</Text>
           </Stack>
         </Box>
       )}
 
-      <Box xcss={cardStyle}>
+      <Box xcss={sectionDivider}>
         <Stack space="space.075">
           <Inline space="space.100" alignBlock="center">
-            <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>
-              {readiness.verdict}
-            </Lozenge>
-            <Heading as="h3" size="small">
-              Release Gate Rationale
-            </Heading>
+            <Heading as="h3" size="small">Readiness factors</Heading>
           </Inline>
           {readiness.topReasons.map((reason) => (
             <Text key={reason}>{reason}</Text>
@@ -169,37 +143,26 @@ export function AnalyticsCharts({
       </Box>
 
       {onRunPreMortem && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.150">
             <Inline spread="space-between" space="space.100" alignBlock="center" shouldWrap>
-              <Stack space="space.025">
-                <Heading as="h3" size="small">
-                  Automated Atlassian Release Pre-Mortem
-                </Heading>
-                <Text color="color.text.subtle">
-                  Synthesizes live graph blockers, shadow dependencies, and specs into the Top 3 Sev-1 outage modes if you ship today.
-                </Text>
-              </Stack>
-              <Button appearance="primary" isDisabled={runningPreMortem} onClick={onRunPreMortem}>
-                {runningPreMortem ? 'Analyzing…' : 'Run Release Pre-Mortem'}
+              <Heading as="h3" size="small">Release pre-mortem</Heading>
+              <Button isDisabled={runningPreMortem} onClick={onRunPreMortem}>
+                {runningPreMortem ? 'Analyzing…' : 'Run pre-mortem'}
               </Button>
             </Inline>
             {preMortem && (
               <Stack space="space.100">
-                <Inline space="space.100" alignBlock="center" shouldWrap>
-                  <Lozenge appearance="inprogress">
-                    {preMortem.aiPowered ? 'Forge Claude AI' : 'Deterministic Pre-Mortem'}
-                  </Lozenge>
-                  <Text>{preMortem.headline}</Text>
-                </Inline>
+                <Text>{preMortem.headline}</Text>
+                <Text size="small" color="color.text.subtle">
+                  {preMortem.aiPowered ? 'AI-generated analysis' : 'Rule-based analysis'}
+                </Text>
                 {preMortem.failureModes.map((mode) => (
-                  <Box key={mode.title} xcss={cardStyle}>
+                  <Box key={mode.title} xcss={sectionDivider}>
                     <Stack space="space.050">
                       <Inline space="space.100" alignBlock="center" shouldWrap>
-                        <Lozenge appearance={mode.likelihood === 'High' ? 'removed' : 'moved'}>
-                          {mode.likelihood.toUpperCase()} LIKELIHOOD
-                        </Lozenge>
                         <Heading as="h4" size="xsmall">{mode.title}</Heading>
+                        <Text size="small" color="color.text.subtle">{mode.likelihood} likelihood</Text>
                       </Inline>
                       <Text>{mode.impact}</Text>
                       <Text color="color.text.subtle">Prevention: {mode.preventionAction}</Text>
@@ -214,38 +177,34 @@ export function AnalyticsCharts({
 
       {severityData.length > 0 ? (
         <DonutChart
-          title="Risks by Severity"
-          subtitle={`${snapshot.risks.length} active risks in ${snapshot.projectKey}`}
+          title="Risks by severity"
           data={severityData}
           colorAccessor="severity"
           valueAccessor="count"
           labelAccessor="severity"
           colorPalette={SEVERITY_CHART_PALETTE}
-          height={280}
+          height={240}
           showMarkLabels
         />
       ) : (
-        <Box xcss={cardStyle}>
-          <Text>No active risks to chart by severity.</Text>
-        </Box>
+        <Text color="color.text.subtle">No risks to chart.</Text>
       )}
 
       {categoryData.length > 0 && (
         <HorizontalBarChart
-          title="Risks by Rule Category (R01–R10)"
+          title="Risks by category"
           data={categoryData}
           xAccessor="category"
           yAccessor="count"
-          colorAccessor="category"
-          colorPalette={CATEGORY_CHART_PALETTE}
+          colorPalette={TREND_CHART_PALETTE}
           height={300}
         />
       )}
 
       {trendData.length >= 2 ? (
         <LineChart
-          title="Release Readiness Trend"
-          subtitle={`Last ${trendData.length} snapshot computations`}
+          title="Readiness over time"
+          subtitle={`Last ${trendData.length} snapshots`}
           data={trendData}
           xAccessor="run"
           yAccessor="readiness"
@@ -253,52 +212,47 @@ export function AnalyticsCharts({
           height={260}
         />
       ) : (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Text color="color.text.subtle">
-            Run Sync now across two updates to build your Release Readiness historical trend line.
+            Readiness history appears after two snapshots.
           </Text>
         </Box>
       )}
 
       {(ledgerEntries.length > 0 || ledgerVerification) && (
-        <Box xcss={cardStyle}>
+        <Box xcss={sectionDivider}>
           <Stack space="space.150">
             <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance={ledgerVerification?.valid !== false ? 'success' : 'removed'}>
-                {ledgerVerification?.valid !== false
-                  ? `AUDIT CHAIN VERIFIED ✓ (${ledgerVerification?.checkedCount ?? ledgerEntries.length})`
-                  : 'AUDIT CHAIN TAMPER DETECTED'}
-              </Lozenge>
-              <Heading as="h3" size="small">
-                SHA-256 Release Governance Ledger
-              </Heading>
+              <Heading as="h3" size="small">Release audit ledger</Heading>
+              {ledgerVerification && ledgerEntries.length > 0 && (
+                <Lozenge appearance={ledgerVerification.valid ? 'success' : 'removed'}>
+                  {ledgerVerification.valid ? `Verified (${ledgerVerification.checkedCount})` : 'Verification failed'}
+                </Lozenge>
+              )}
             </Inline>
             {ledgerEntries.length === 0 ? (
               <Text color="color.text.subtle">
-                No Break-Glass overrides or signed Release Passports recorded yet for {snapshot.projectKey}.
+                No overrides or release passports recorded.
               </Text>
             ) : (
               [...ledgerEntries]
                 .reverse()
                 .slice(0, 6)
                 .map((entry) => (
-                  <Box key={entry.id} xcss={cardStyle}>
+                  <Box key={entry.id} xcss={sectionDivider}>
                     <Stack space="space.025">
                       <Inline space="space.100" alignBlock="center" shouldWrap>
-                        <Lozenge
-                          appearance={
-                            entry.eventType === 'RELEASE_PASSPORT' ? 'success' : 'moved'
-                          }
-                        >
-                          {entry.eventType.replace(/_/g, ' ')}
-                        </Lozenge>
-                        <Text>
-                          {entry.verdict} ({entry.score}/100)
+                        <Text weight="semibold">
+                          {entry.eventType === 'RELEASE_PASSPORT' ? 'Release passport' : entry.eventType === 'BREAK_GLASS_OVERRIDE' ? 'Break-glass override' : entry.eventType.replace(/_/g, ' ').toLowerCase()}
+                        </Text>
+                        <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[entry.verdict]}>{entry.verdict}</Lozenge>
+                        <Text size="small" color="color.text.subtle">
+                          {entry.score}/100
                           {entry.issueKey ? ` · ${entry.issueKey}` : ''}
                         </Text>
                       </Inline>
                       <Text>{entry.justification}</Text>
-                      <Text color="color.text.subtle">
+                      <Text size="small" color="color.text.subtle">
                         SHA-256: {entry.entryHash.slice(0, 16)}… · Prev: {entry.prevHash.slice(0, 12)}
                       </Text>
                     </Stack>

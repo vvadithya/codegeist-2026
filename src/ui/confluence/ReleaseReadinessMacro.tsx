@@ -11,7 +11,6 @@ import {
   Inline,
   Label,
   Lozenge,
-  ProgressBar,
   SectionMessage,
   Spinner,
   Stack,
@@ -28,12 +27,11 @@ import { VERDICT_LOZENGE_APPEARANCE } from '../components/chartColors';
 const invoke = makeInvoke<DashboardFunctions>();
 
 const cardStyle = xcss({
-  backgroundColor: 'elevation.surface.raised',
   borderColor: 'color.border',
   borderStyle: 'solid',
   borderWidth: 'border.width',
-  borderRadius: 'radius.medium',
-  padding: 'space.200',
+  borderRadius: 'radius.small',
+  padding: 'space.150',
 });
 
 export interface MacroConfigValues {
@@ -49,14 +47,14 @@ const DEFAULT_CONFIG: Required<MacroConfigValues> = {
 export function MacroConfig() {
   return (
     <Stack space="space.150">
-      <Label labelFor="macro-project">Jira Project Key (blank = primary monitored project)</Label>
+      <Label labelFor="macro-project">Jira project key (optional)</Label>
       <Textfield
         name="projectKey"
         id="macro-project"
         placeholder="MOBL"
         defaultValue={DEFAULT_CONFIG.projectKey}
       />
-      <Label labelFor="macro-path">Show Shortest Path to Green (true / false)</Label>
+      <Label labelFor="macro-path">Show path to green (true or false)</Label>
       <Textfield
         name="showPathToGreen"
         id="macro-path"
@@ -103,7 +101,7 @@ export function ReleaseReadinessMacro() {
     return (
       <Inline space="space.100" alignBlock="center">
         <Spinner label="Loading Risk Radar Gate" />
-        <Text>Loading live Release Readiness Gate…</Text>
+        <Text>Loading release readiness…</Text>
       </Inline>
     );
   }
@@ -125,28 +123,20 @@ export function ReleaseReadinessMacro() {
               {data.readiness.verdict}
             </Lozenge>
             <Heading as="h3" size="small">
-              {data.projectKey} Release Readiness: {data.readiness.score}/100
+              {data.projectKey} readiness · {data.readiness.score}/100
             </Heading>
-            <Lozenge appearance={data.source === 'live' ? 'success' : 'default'}>
-              {data.source === 'live' ? 'Live data' : 'Sample data'}
-            </Lozenge>
+            {data.source === 'sample' && <Text size="small" color="color.text.subtle">Sample data</Text>}
           </Inline>
           <Button appearance="subtle" onClick={() => void loadMacro()}>
             Refresh
           </Button>
         </Inline>
 
-        <ProgressBar
-          ariaLabel="Macro release readiness"
-          value={Math.max(0, Math.min(1, data.readiness.score / 100))}
-          appearance={data.readiness.verdict === 'SHIP' ? 'success' : 'default'}
-        />
-
         {data.readiness.topReasons.length > 0 && (
           <Stack space="space.025">
             {data.readiness.topReasons.slice(0, 2).map((reason) => (
               <Text key={reason} color="color.text.subtle">
-                • {reason}
+                {reason}
               </Text>
             ))}
           </Stack>
@@ -154,7 +144,7 @@ export function ReleaseReadinessMacro() {
 
         {config.showPathToGreen && data.optimalPlan && data.optimalPlan.steps.length > 0 && (
           <Text>
-            Shortest Path to {data.optimalPlan.targetVerdict}:{' '}
+            Path to {data.optimalPlan.targetVerdict}:{' '}
             {data.optimalPlan.steps.map((s) => `${s.intervention.label} (+${s.scoreDelta})`).join(' → ')}{' '}
             (Projected: {data.optimalPlan.projectedVerdict} {data.optimalPlan.projectedScore}/100)
           </Text>
@@ -162,10 +152,10 @@ export function ReleaseReadinessMacro() {
 
         {data.teams.length > 0 && (
           <Inline space="space.100" alignBlock="center" shouldWrap>
-            <Text color="color.text.subtle">Teamwork Graph Teams:</Text>
+            <Text color="color.text.subtle">Teams:</Text>
             <TagGroup>
               {data.teams.map((team) => (
-                <Tag key={team} text={team} color="purple" />
+                <Tag key={team} text={team} />
               ))}
             </TagGroup>
           </Inline>

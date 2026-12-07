@@ -123,24 +123,6 @@ export function Dashboard() {
         onIssuePassport={() => void issueReleasePassport(snapshot.projectKey)}
       />
 
-      <Inline space="space.100" shouldWrap>
-        {SEVERITIES.map((severity) => {
-          const count = visibleRiskItems.filter((risk) => risk.severity === severity).length;
-          const label = `${severity.charAt(0).toUpperCase() + severity.slice(1)}: ${count}`;
-          const selected = filters.severity.includes(severity);
-          return (
-            <Button
-              key={severity}
-              appearance={selected ? 'primary' : 'subtle'}
-              isSelected={selected}
-              onClick={() => toggleSeverity(severity)}
-            >
-              {label}
-            </Button>
-          );
-        })}
-      </Inline>
-
       {actionError && (
         <SectionMessage appearance="error">
           <Text>{actionError}</Text>
@@ -169,11 +151,31 @@ export function Dashboard() {
 
         <TabPanel>
           <Stack space="space.200">
+            {visibleRiskItems.length > 0 && (
+              <Inline space="space.050" shouldWrap>
+                {SEVERITIES.map((severity) => {
+                  const count = visibleRiskItems.filter((risk) => risk.severity === severity).length;
+                  const selected = filters.severity.includes(severity);
+                  if (count === 0 && !selected) return null;
+                  return (
+                    <Button
+                      key={severity}
+                      appearance="subtle"
+                      spacing="compact"
+                      isSelected={selected}
+                      onClick={() => toggleSeverity(severity)}
+                    >
+                      {`${severity.charAt(0).toUpperCase() + severity.slice(1)}: ${count}`}
+                    </Button>
+                  );
+                })}
+              </Inline>
+            )}
             <Stack space="space.050">
               <Label labelFor="risk-search">Search risks</Label>
               <Textfield
                 id="risk-search"
-                placeholder="Search by epic key, project, or risk title..."
+                placeholder="Risk title, project, or issue key"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(readSearchValue(event))}
               />
@@ -202,7 +204,7 @@ export function Dashboard() {
             ledgerVerification={extras?.ledgerVerification}
             preMortem={preMortem}
             runningPreMortem={runningPreMortem}
-            onRunPreMortem={() => void runPreMortem(snapshot.projectKey)}
+            onRunPreMortem={snapshot.source === 'unsynced' ? undefined : () => void runPreMortem(snapshot.projectKey)}
           />
         </TabPanel>
 

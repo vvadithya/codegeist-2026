@@ -9,18 +9,10 @@ import {
   Text,
   Textfield,
   Toggle,
-  xcss,
 } from '@forge/react';
 import type { ProjectMapping } from '../../storage/riskConfig';
 import type { GatePolicy, RuleConfig } from '../../types';
-
-const cardStyle = xcss({
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'radius.small',
-  padding: 'space.200',
-});
+import { sectionDivider } from './sectionDivider';
 
 const RULES_CATALOG: Array<{ id: string; label: string; description: string }> = [
   { id: 'R01', label: 'Orphaned Dependency', description: 'Cross-project dependency targeting an unassigned open issue.' },
@@ -115,10 +107,10 @@ export function SettingsTab({
 
   return (
     <Stack space="space.250">
-      <Box xcss={cardStyle}>
+      <Box xcss={sectionDivider}>
         <Stack space="space.150">
           <Heading as="h3" size="small">
-            Confluence & Repository Mapping ({projectKey})
+            Data sources for {projectKey}
           </Heading>
           <Label labelFor="settings-spaces">Confluence Space Keys (comma-separated)</Label>
           <Textfield
@@ -137,24 +129,22 @@ export function SettingsTab({
         </Stack>
       </Box>
 
-      <Box xcss={cardStyle}>
+      <Box xcss={sectionDivider}>
         <Stack space="space.150">
           <Heading as="h3" size="small">
-            Risk Detection Rules (R01–R10)
+            Risk rules
           </Heading>
           {RULES_CATALOG.map((rule) => {
             const checked = enabledByRule[rule.id] !== false;
             return (
               <Inline key={rule.id} spread="space-between" space="space.200" alignBlock="center">
                 <Stack space="space.025">
-                  <Text>
-                    {rule.id} · {rule.label}
-                  </Text>
-                  <Text color="color.text.subtle">{rule.description}</Text>
+                  <Text weight="semibold">{rule.label}</Text>
+                  <Text size="small" color="color.text.subtle">{rule.description}</Text>
                 </Stack>
                 <Toggle
                   id={`toggle-${rule.id}`}
-                  label={`Enable ${rule.id}`}
+                  label={`Enable ${rule.label}`}
                   isChecked={checked}
                   onChange={() =>
                     setEnabledByRule((prev) => ({ ...prev, [rule.id]: !checked }))
@@ -166,13 +156,13 @@ export function SettingsTab({
         </Stack>
       </Box>
 
-      <Box xcss={cardStyle}>
+      <Box xcss={sectionDivider}>
         <Stack space="space.150">
           <Heading as="h3" size="small">
-            Workflow Gate &amp; Break-Glass Policy ({projectKey})
+            Release gate
           </Heading>
           <Text color="color.text.subtle">
-            Controls the Risk Radar Jira workflow validator &amp; Automation gate. Adding the override label permits P0 hotfixes and records a SHA-256 audit entry.
+            Jira records an audit entry when a transition uses the override label.
           </Text>
           <Inline spread="space-between" space="space.200" alignBlock="center">
             <Text>Enable Jira transition gate</Text>
