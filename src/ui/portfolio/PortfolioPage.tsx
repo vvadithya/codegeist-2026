@@ -205,7 +205,8 @@ export function PortfolioPage() {
       {overview.discoveredUnsyncedProjects.length > 0 && (
         <SectionMessage appearance="information" title="Discovered Jira projects not yet synced">
           <Text>
-            Click Sync All Projects to evaluate: {overview.discoveredUnsyncedProjects.join(', ')}
+            Synced snapshots stay saved automatically. Click Sync All Projects to evaluate the next batch (up to 6 per click):{' '}
+            {overview.discoveredUnsyncedProjects.join(', ')}
           </Text>
         </SectionMessage>
       )}

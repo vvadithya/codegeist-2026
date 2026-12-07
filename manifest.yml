@@ -272,6 +272,8 @@ app:
           computedAt: { type: string }
           risks: { type: any }
           summary: { type: any }
+          readiness: { type: any }
+          teamworkGraph: { type: any }
         indexes:
           - name: by-project
             range:

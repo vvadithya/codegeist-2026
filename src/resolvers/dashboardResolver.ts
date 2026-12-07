@@ -18,6 +18,7 @@ import {
   type SnapshotSource,
 } from '../storage/liveSnapshots';
 import {
+  getConfiguredProjects,
   getGlobalSettings,
   getProjectMappings,
   getProjectRuleConfig,
@@ -125,6 +126,27 @@ function extractProjectKey(context: unknown, payload?: { projectKey?: string }):
     return payload.projectKey.trim().toUpperCase();
   }
   return undefined;
+}
+
+async function extractCloudId(context: unknown): Promise<string | undefined> {
+  const ctx = context as { cloudId?: unknown; installContext?: unknown } | undefined;
+  if (typeof ctx?.cloudId === 'string' && ctx.cloudId.trim().length > 0) {
+    return ctx.cloudId.trim();
+  }
+  if (typeof ctx?.installContext === 'string') {
+    const match = ctx.installContext.match(/\/([0-9a-fA-F-]+)$/);
+    if (match?.[1]) return match[1];
+  }
+  try {
+    const apiMod = (await import('@forge/api')) as {
+      getAppContext?: () => { installation?: { contexts?: Array<{ cloudId?: string }> } };
+    };
+    const appCtx = typeof apiMod.getAppContext === 'function' ? apiMod.getAppContext() : undefined;
+    const found = appCtx?.installation?.contexts?.find((c) => c.cloudId)?.cloudId;
+    return typeof found === 'string' && found.trim().length > 0 ? found.trim() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function makeEmptySnapshot(projectKey: string): RiskSnapshot {
@@ -301,7 +323,7 @@ export const handler = makeResolver<DashboardFunctions>({
   syncProjectSnapshot: async ({ context, payload }) => {
     const accountId = requireAccountId(context.accountId);
     const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
-    const cloudId = (context as { cloudId?: string } | undefined)?.cloudId;
+    const cloudId = await extractCloudId(context);
     const outcome = await recomputeProject(projectKey, {
       forceFetch: true,
       useUserContext: true,
@@ -498,12 +520,32 @@ export const handler = makeResolver<DashboardFunctions>({
   },
   syncAllProjects: async ({ context, payload }) => {
     requireAccountId(context.accountId);
-    const cloudId = (context as { cloudId?: string } | undefined)?.cloudId;
+    const cloudId = await extractCloudId(context);
     const reqPayload = payload as { projectKeys?: string[] } | undefined;
-    const requested = Array.isArray(reqPayload?.projectKeys) && reqPayload.projectKeys.length > 0
-      ? reqPayload.projectKeys.map((key) => normalizeProjectKey(key))
-      : await discoverJiraProjects();
-    const targets = Array.from(new Set(requested)).slice(0, 6);
+
+    let targets: string[];
+    if (Array.isArray(reqPayload?.projectKeys) && reqPayload.projectKeys.length > 0) {
+      targets = Array.from(new Set(reqPayload.projectKeys.map((key) => normalizeProjectKey(key)))).slice(0, 6);
+    } else {
+      const [discovered, configured, existing] = await Promise.all([
+        discoverJiraProjects(),
+        getConfiguredProjects(),
+        getAllRiskSnapshots(),
+      ]);
+      const discoveredSet = new Set(discovered.map((k) => k.toUpperCase()));
+      const syncedSet = new Set(existing.map((s) => s.projectKey.toUpperCase()));
+
+      const priorityUnsynced = configured.filter((k) => discoveredSet.has(k) && !syncedSet.has(k));
+      const otherUnsynced = discovered.filter((k) => !syncedSet.has(k) && !priorityUnsynced.includes(k));
+      const unsynced = [...priorityUnsynced, ...otherUnsynced];
+
+      if (unsynced.length > 0) {
+        targets = unsynced.slice(0, 6);
+      } else {
+        const priorityExisting = configured.filter((k) => discoveredSet.has(k));
+        targets = Array.from(new Set([...priorityExisting, ...discovered])).slice(0, 6);
+      }
+    }
 
     const syncedProjects: string[] = [];
     const failedProjects: Array<{ projectKey: string; error: string }> = [];

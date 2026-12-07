@@ -54,6 +54,25 @@ const PAGE_OWNERS_QUERY = `
   }
 `;
 
+interface WorkItemLinksPayload {
+  jiraWorkItemLinkedExternalDeployments?: Array<{
+    id?: string;
+    environment?: string;
+    state?: string;
+    version?: string;
+    completedAt?: string;
+    url?: string;
+    repository?: string;
+  }>;
+  jiraWorkItemLinkedExternalPullRequests?: Array<{
+    id?: string;
+    title?: string;
+    url?: string;
+    status?: string;
+    repository?: string;
+  }>;
+}
+
 const WORK_ITEM_LINKS_QUERY = `
   query RiskRadarWorkItemLinks($workItemAri: ID!) {
     jiraWorkItemLinkedExternalDeployments(workItemAri: $workItemAri) {
@@ -66,6 +85,27 @@ const WORK_ITEM_LINKS_QUERY = `
       repository
     }
     jiraWorkItemLinkedExternalPullRequests(workItemAri: $workItemAri) {
+      id
+      title
+      url
+      status
+      repository
+    }
+  }
+`;
+
+const WORK_ITEM_LINKS_BY_ID_QUERY = `
+  query RiskRadarWorkItemLinksById($id: ID!) {
+    jiraWorkItemLinkedExternalDeployments(id: $id) {
+      id
+      environment
+      state
+      version
+      completedAt
+      url
+      repository
+    }
+    jiraWorkItemLinkedExternalPullRequests(id: $id) {
       id
       title
       url
@@ -195,24 +235,10 @@ export async function fetchTeamworkGraphContext(
       const issueId = typeof epic.customFields.issueId === 'string' ? epic.customFields.issueId : '';
       if (!issueId) continue;
       const workItemAri = `ari:cloud:jira:${params.cloudId}:issue/${issueId}`;
-      const res = await runTwgQuery<{
-        jiraWorkItemLinkedExternalDeployments?: Array<{
-          id?: string;
-          environment?: string;
-          state?: string;
-          version?: string;
-          completedAt?: string;
-          url?: string;
-          repository?: string;
-        }>;
-        jiraWorkItemLinkedExternalPullRequests?: Array<{
-          id?: string;
-          title?: string;
-          url?: string;
-          status?: string;
-          repository?: string;
-        }>;
-      }>(requester, WORK_ITEM_LINKS_QUERY, { workItemAri });
+      let res = await runTwgQuery<WorkItemLinksPayload>(requester, WORK_ITEM_LINKS_QUERY, { workItemAri });
+      if (!res.ok) {
+        res = await runTwgQuery<WorkItemLinksPayload>(requester, WORK_ITEM_LINKS_BY_ID_QUERY, { id: workItemAri });
+      }
 
       if (res.ok) {
         anyQuerySucceeded = true;
@@ -247,6 +273,18 @@ export async function fetchTeamworkGraphContext(
   }
 
   context.available = anyQuerySucceeded;
+  console.info(
+    `[RiskRadar] twg ${JSON.stringify({
+      projectKey,
+      hasCloudId: Boolean(params.cloudId),
+      spaceArisCount: spaceAris.length,
+      available: context.available,
+      teamsCount: discoveredTeamAris.size,
+      pageOwnersCount: Object.keys(context.pageOwners).length,
+      linkedPrCount: context.linkedPullRequests.length,
+      linkedDepCount: context.linkedDeployments.length,
+    })}`,
+  );
   if (anyQuerySucceeded) {
     await setCachedSource('twg-context', projectKey, context as unknown as Record<string, unknown>);
     return context;
@@ -258,7 +296,7 @@ export async function fetchTeamworkGraphContext(
 type TwgRequester = (
   query: string,
   variables?: Record<string, unknown>,
-) => Promise<{ ok?: boolean; json?: () => Promise<unknown>; data?: unknown; errors?: unknown[] }>;
+) => Promise<{ ok?: boolean; status?: number; json?: () => Promise<unknown>; data?: unknown; errors?: unknown[] }>;
 
 async function runTwgQuery<T>(
   requester: TwgRequester,
@@ -268,21 +306,27 @@ async function runTwgQuery<T>(
   try {
     const raw = await requester(query, variables);
     if (raw && typeof raw.json === 'function') {
-      if (raw.ok === false) return { ok: false };
+      if (raw.ok === false) {
+        console.warn(`[RiskRadar] TWG HTTP ${raw.status ?? 'error'} for ${query.slice(0, 60).trim()}`);
+        return { ok: false };
+      }
       const body = (await raw.json()) as { data?: T; errors?: unknown[] };
       if (!body || (Array.isArray(body.errors) && body.errors.length > 0 && !body.data)) {
+        console.warn('[RiskRadar] TWG GraphQL error:', JSON.stringify(body?.errors?.slice(0, 2) || 'empty body'));
         return { ok: false };
       }
       return { ok: true, data: body.data };
     }
     if (raw && 'data' in raw) {
       if (Array.isArray(raw.errors) && raw.errors.length > 0 && !raw.data) {
+        console.warn('[RiskRadar] TWG GraphQL error:', JSON.stringify(raw.errors.slice(0, 2)));
         return { ok: false };
       }
       return { ok: true, data: raw.data as T };
     }
     return { ok: false };
-  } catch {
+  } catch (error) {
+    console.warn('[RiskRadar] TWG query exception:', error instanceof Error ? error.message : String(error));
     return { ok: false };
   }
 }

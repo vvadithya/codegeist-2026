@@ -455,3 +455,45 @@ it('serves Portfolio overview, syncAllProjects, Issue risk context, and Confluen
   };
   expect(bylineHealthy.status).toBe('HEALTHY');
 });
+
+it('syncAllProjects prioritizes unsynced configured projects before other discovered projects', async () => {
+  jiraMock.mockImplementation(async (url: string) => {
+    if (url.includes('/rest/api/3/project/search')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({
+          values: [
+            { key: 'CLSD' },
+            { key: 'DESIGN' },
+            { key: 'EO' },
+            { key: 'FAC' },
+            { key: 'HAM' },
+            { key: 'HR' },
+            { key: 'MOBL' },
+            { key: 'MPLAT' },
+            { key: 'PLAT' },
+            { key: 'SECOPS' },
+          ],
+        }),
+      };
+    }
+    if (url.includes('/rest/api/3/serverInfo')) {
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ baseUrl: 'https://site.atlassian.net' }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ issues: [] }) };
+  });
+  confluenceMock.mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => null },
+    json: async () => ({ results: [] }),
+  });
+
+  const firstBatch = (await invoke('syncAllProjects', 'one')) as { syncedProjects: string[] };
+  expect(firstBatch.syncedProjects).toEqual(['PLAT', 'MOBL', 'MPLAT', 'SECOPS', 'CLSD', 'DESIGN']);
+
+  const secondBatch = (await invoke('syncAllProjects', 'one')) as { syncedProjects: string[] };
+  expect(secondBatch.syncedProjects).toEqual(['EO', 'FAC', 'HAM', 'HR']);
+});

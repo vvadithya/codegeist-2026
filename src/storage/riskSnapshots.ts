@@ -52,7 +52,15 @@ export async function setRiskSnapshot(snapshot: RiskSnapshot): Promise<void> {
   try {
     const key = normalizeProjectKey(snapshot.projectKey);
     const entity = kvs.entity<RiskSnapshot>(ENTITY_KEY);
-    await entity.set(key, { ...snapshot, projectKey: key });
+    const payload: RiskSnapshot = {
+      projectKey: key,
+      computedAt: snapshot.computedAt,
+      risks: snapshot.risks,
+      summary: snapshot.summary,
+      ...(snapshot.readiness !== undefined ? { readiness: snapshot.readiness } : {}),
+      ...(snapshot.teamworkGraph !== undefined ? { teamworkGraph: snapshot.teamworkGraph } : {}),
+    };
+    await entity.set(key, payload);
   } catch (error) {
     console.error(`Failed to set risk snapshot for ${snapshot.projectKey}:`, error);
     throw error;
