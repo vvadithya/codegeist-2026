@@ -5,10 +5,11 @@ import { setProjectGatePolicy } from '../../storage/riskConfig';
 import type { RiskSnapshot } from '../../types';
 import { handler as validateTransition } from './releaseGateValidator';
 
-const { kvRecords, entityRecords, jiraMock } = vi.hoisted(() => ({
+const { kvRecords, entityRecords, jiraMock, storageState } = vi.hoisted(() => ({
   kvRecords: new Map<string, unknown>(),
   entityRecords: new Map<string, Map<string, unknown>>(),
   jiraMock: vi.fn(),
+  storageState: { failLedgerWrite: false },
 }));
 
 vi.mock('@forge/kvs', () => ({
@@ -26,6 +27,7 @@ vi.mock('@forge/kvs', () => ({
       return {
         get: async (key: string) => map!.get(key),
         set: async (key: string, value: unknown) => {
+          if (name === 'release-ledger' && storageState.failLedgerWrite) throw new Error('Storage unavailable');
           map!.set(key, value);
         },
         query: () => ({
@@ -60,6 +62,7 @@ vi.mock('@forge/api', () => ({
 beforeEach(() => {
   kvRecords.clear();
   entityRecords.clear();
+  storageState.failLedgerWrite = false;
   jiraMock.mockReset().mockResolvedValue({
     ok: true,
     status: 200,
@@ -68,6 +71,22 @@ beforeEach(() => {
 });
 
 describe('releaseGateValidator', () => {
+  it('blocks an override removed during the transition or when its audit write fails', async () => {
+    entityRecords.set('risk-snapshots', new Map<string, unknown>([['MOBL', {
+      ...fixture,
+      projectKey: 'MOBL',
+      readiness: { score: 23, verdict: 'HOLD', blockingCount: 3, topReasons: ['Pending blocker'] },
+    }]]));
+    jiraMock.mockResolvedValue({ ok: true, json: async () => ({ fields: { labels: ['risk-radar-override'] } }) });
+    const removed = await validateTransition({ issue: { key: 'MOBL-5' }, modifiedFields: { labels: null } });
+    expect(removed.result).toBe(false);
+    expect(jiraMock).not.toHaveBeenCalled();
+
+    storageState.failLedgerWrite = true;
+    const failedAudit = await validateTransition({ issue: { key: 'MOBL-5' } });
+    expect(failedAudit).toMatchObject({ result: false, errorMessage: expect.stringContaining('could not record') });
+    expect(await getProjectLedger('MOBL')).toEqual([]);
+  });
   it('fails open when project has no synced snapshot', async () => {
     const res = await validateTransition({
       issue: { id: '1', key: 'NEWPROJ-1' },

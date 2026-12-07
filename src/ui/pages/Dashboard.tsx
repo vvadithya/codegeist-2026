@@ -156,7 +156,7 @@ export function Dashboard() {
         id="risk-radar-tabs"
         onChange={(index) => {
           if (index > 0) {
-            void loadExtras(demoMode ? 'PLATFORM' : snapshot.projectKey);
+            void loadExtras(snapshot.projectKey, demoMode);
           }
         }}
       >

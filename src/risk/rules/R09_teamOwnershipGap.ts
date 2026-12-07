@@ -40,15 +40,17 @@ export function detectTeamOwnershipGap(context: R09Context): Risk[] {
   );
 
   const projectTeams = teamworkGraph.teamsBySpace[normalizedProject] || [];
-  const hasCrossProjectLinks = graphEdges.some(
+  const projectDependencies = graphEdges.filter(
     (edge) =>
       edge.source.type === 'issue' &&
       edge.target.type === 'issue' &&
-      edge.source.projectKey.toUpperCase() !== edge.target.projectKey.toUpperCase(),
+      (edge.relationship === 'blocks' || edge.relationship === 'depends_on') &&
+      edge.source.projectKey.toUpperCase() !== edge.target.projectKey.toUpperCase() &&
+      [edge.source.projectKey, edge.target.projectKey].some((key) => key.toUpperCase() === normalizedProject),
   );
 
   // 1. Flag active project with cross-project dependencies when no Atlassian Team owns the space in TWG.
-  if (projectTeams.length === 0 && activeProjectEpics.length > 0 && hasCrossProjectLinks) {
+  if (projectTeams.length === 0 && activeProjectEpics.length > 0 && projectDependencies.length > 0) {
     const primaryEpic = activeProjectEpics[0];
     const evidence: RiskEvidence[] = [
       {
@@ -83,13 +85,10 @@ export function detectTeamOwnershipGap(context: R09Context): Risk[] {
   const seenHandoffs = new Set<string>();
   const pageById = new Map(pages.map((page) => [page.id, page]));
 
-  for (const edge of graphEdges) {
-    if (edge.source.type !== 'issue' || edge.target.type !== 'issue') continue;
-    if (edge.relationship !== 'depends_on' && edge.relationship !== 'blocks') continue;
+  for (const edge of projectDependencies) {
 
     const sourceProject = edge.source.projectKey.toUpperCase();
     const targetProject = edge.target.projectKey.toUpperCase();
-    if (sourceProject === targetProject) continue;
 
     const sourceTeams = teamworkGraph.teamsBySpace[sourceProject] || [];
     const targetTeams = teamworkGraph.teamsBySpace[targetProject] || [];

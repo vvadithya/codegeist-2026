@@ -126,6 +126,18 @@ it('falls back to the sample snapshot when no live snapshots exist', async () =>
   expect(result).toEqual({ ...(sampleSnapshot as RiskSnapshot), source: 'sample' });
 });
 
+it('labels a missing project snapshot as unsynced and rejects settings writes from non-admins', async () => {
+  expect(await loadSnapshot('one', 'UNSYNCED')).toMatchObject({ projectKey: 'UNSYNCED', source: 'unsynced' });
+  userJiraMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({ permissions: { ADMINISTER_PROJECTS: { havePermission: false } } }),
+  });
+  await expect(invoke('saveProjectSettings', 'one', {
+    projectKey: 'UNSYNCED', ruleConfigs: [], gatePolicy: { enabled: false }, recompute: false,
+  })).rejects.toThrow('Only Jira project administrators');
+  expect(kvRecords.size).toBe(0);
+});
+
 it('reads live RiskSnapshot from storage for the Jira project context and supports personal dismiss/acknowledge', async () => {
   const liveSnapshot: RiskSnapshot = {
     ...(sampleSnapshot as RiskSnapshot),
@@ -302,6 +314,9 @@ it('serves dashboard extras, demo scenario, blast radius, settings CRUD, and Jir
     json: async () => ({ baseUrl: 'https://one-atlas-glbw.atlassian.net' }),
   });
   userJiraMock.mockImplementation(async (url: string) => {
+    if (url.includes('/mypermissions')) {
+      return { ok: true, json: async () => ({ permissions: { ADMINISTER_PROJECTS: { havePermission: true } } }) };
+    }
     if (url.includes('/comment')) {
       return { ok: true, status: 201, headers: { get: () => null }, json: async () => ({ id: 'c-10' }) };
     }

@@ -1,8 +1,8 @@
-import { getConfiguredProjects, getProjectMappings } from '../../storage/riskConfig';
+import { createHash } from 'node:crypto';
+import { getProjectMappings } from '../../storage/riskConfig';
 import type { BitbucketDeploymentPayload } from '../../types/ingestion';
 import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import {
-  invalidateProjectCaches,
   isEventProcessed,
   markEventProcessed,
   normalizeProjectKey,
@@ -15,19 +15,18 @@ export async function handler(payload: BitbucketDeploymentPayload): Promise<void
       return;
     }
 
-    const dedupeKey = `webhook:bitbucket:${deployment.id}:${deployment.state?.name || payload.date}`;
+    const eventId = JSON.stringify([deployment.repository.full_name, deployment.id, deployment.state?.name || payload.date]);
+    const dedupeKey = `webhook:bitbucket:${createHash('sha256').update(eventId).digest('hex')}`;
     if (await isEventProcessed(dedupeKey)) {
       return;
     }
 
     const affectedProjects = await resolveProjectsForRepository(deployment.repository.full_name);
-    await Promise.all(
-      affectedProjects.map((projectKey) =>
-        invalidateProjectCaches(projectKey, ['bitbucket-deployments']),
-      ),
-    );
     for (const projectKey of affectedProjects) {
-      await recomputeProject(projectKey, { forceFetch: true });
+      const result = await recomputeProject(projectKey, { forceFetch: true });
+      if (!result.ok || !result.availability.bitbucket) {
+        throw new Error(result.errors.bitbucket || result.errors.jira || `Could not refresh Bitbucket for ${projectKey}.`);
+      }
     }
     await markEventProcessed(dedupeKey);
 
@@ -43,10 +42,7 @@ export async function handler(payload: BitbucketDeploymentPayload): Promise<void
 async function resolveProjectsForRepository(repository: string): Promise<string[]> {
   const normalizedRepo = repository.trim().toLowerCase();
   const mappings = await getProjectMappings();
-  const matched = mappings
+  return mappings
     .filter((m) => m.repository?.trim().toLowerCase() === normalizedRepo)
     .map((m) => normalizeProjectKey(m.projectKey));
-
-  if (matched.length > 0) return matched;
-  return getConfiguredProjects();
 }

@@ -2,14 +2,15 @@ import { getConfiguredProjects, getProjectMappings } from '../../storage/riskCon
 import type { ConfluencePageUpdatedPayload } from '../../types/ingestion';
 import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import {
-  invalidateProjectCaches,
   isEventProcessed,
   markEventProcessed,
   normalizeProjectKey,
+  requestEventRetry,
 } from './shared';
 
 export interface ForgeConfluenceEvent {
   eventType?: string;
+  eventCreatedDate?: string;
   content?: {
     id?: string;
     title?: string;
@@ -25,7 +26,7 @@ export interface ForgeConfluenceEvent {
   timestamp?: number | string;
 }
 
-export async function handler(payload: ConfluencePageUpdatedPayload | ForgeConfluenceEvent): Promise<void> {
+export async function handler(payload: ConfluencePageUpdatedPayload | ForgeConfluenceEvent) {
   try {
     const page = 'page' in payload && payload.page ? payload.page : (payload as ForgeConfluenceEvent).content;
     const pageId = page?.id;
@@ -34,27 +35,28 @@ export async function handler(payload: ConfluencePageUpdatedPayload | ForgeConfl
       return;
     }
 
-    const version = page.version?.number ?? payload.timestamp ?? 'latest';
-    const dedupeKey = `webhook:confluence:${pageId}:${version}`;
-    if (await isEventProcessed(dedupeKey)) {
+    const version = page.version?.number ?? payload.timestamp ??
+      ('eventCreatedDate' in payload ? payload.eventCreatedDate : undefined);
+    const dedupeKey = version === undefined ? undefined : `webhook:confluence:${pageId}:${version}`;
+    if (dedupeKey && await isEventProcessed(dedupeKey)) {
       return;
     }
 
     const affectedProjects = await resolveProjectsForSpace(spaceKey);
-    await Promise.all(
-      affectedProjects.map((projectKey) => invalidateProjectCaches(projectKey, ['confluence-pages'])),
-    );
     for (const projectKey of affectedProjects) {
-      await recomputeProject(projectKey, { forceFetch: true });
+      const result = await recomputeProject(projectKey, { forceFetch: true });
+      if (!result.ok || !result.availability.confluence) {
+        throw new Error(result.errors.confluence || result.errors.jira || `Could not refresh Confluence for ${projectKey}.`);
+      }
     }
-    await markEventProcessed(dedupeKey);
+    if (dedupeKey) await markEventProcessed(dedupeKey);
 
     console.log(
       `Processed Confluence update for page ${pageId} (space: ${spaceKey}) -> projects [${affectedProjects.join(', ')}]`,
     );
   } catch (error) {
     console.error('Confluence update handler failed:', error);
-    throw error;
+    return requestEventRetry();
   }
 }
 

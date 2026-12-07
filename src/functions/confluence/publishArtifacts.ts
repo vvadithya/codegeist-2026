@@ -384,7 +384,7 @@ export async function publishSignedReleasePassport(params: {
   ]);
 
   if (!resolved) {
-    throw new Error(`No risk snapshot available for project ${projectKey}.`);
+    throw new Error(`Sync project ${projectKey} before publishing a release passport.`);
   }
 
   const { snapshot, source } = resolved;
@@ -425,11 +425,11 @@ export async function publishSignedReleasePassport(params: {
     ledgerHash: ledgerEntry.entryHash,
   });
 
-  const title = `${snapshot.projectKey} Release Passport (${fixVersion}) · ${readiness.verdict} ${readiness.score}/100 · ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
+  const title = `${source === 'sample' ? '[Sample] ' : ''}${snapshot.projectKey} Release Passport (${fixVersion}) · ${readiness.verdict} ${readiness.score}/100 · ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
   const bodyHtml = buildConfluenceStorageHtml([
     {
       heading: `Release Readiness Verdict: ${readiness.verdict} (${readiness.score}/100)`,
-      paragraphs: [draft.executiveSummary],
+      paragraphs: [`Snapshot source: ${source}.`, draft.executiveSummary],
       bullets: draft.keyChecks,
     },
     {
@@ -476,7 +476,12 @@ export async function publishSignedReleasePassport(params: {
     spaceKey,
     pageId,
   });
-  const savedLedgerEntry = await persistLedgerEntry(ledgerEntry);
+  let savedLedgerEntry: ReleaseLedgerEntry;
+  try {
+    savedLedgerEntry = await persistLedgerEntry(ledgerEntry);
+  } catch (error) {
+    throw new Error(`Confluence created ${url}, but Risk Radar could not commit its audit entry.`, { cause: error });
+  }
   const allEntries = await getProjectLedger(snapshot.projectKey, 25);
   const verification = verifyLedgerChain(allEntries);
 

@@ -34,11 +34,11 @@ export async function handler(params: CreateMitigationTaskParams): Promise<Creat
     (risk) => risk.id.toLowerCase() === riskId.toLowerCase(),
   );
 
-  if (!targetRisk) {
+  if (!resolved || !targetRisk) {
     throw new Error(`RISK_NOT_FOUND: Risk ${riskId} was not found in active snapshots.`);
   }
 
-  const targetProject = normalizeProjectKey(projectKey || targetRisk.projectKey);
+  const targetProject = normalizeProjectKey(resolved.source === 'live' ? resolved.snapshot.projectKey : projectKey || targetRisk.projectKey);
   if (!isValidProjectKey(targetProject)) {
     throw new Error(`INVALID_PROJECT: Invalid Jira project key "${targetProject}".`);
   }
@@ -99,9 +99,10 @@ export async function handler(params: CreateMitigationTaskParams): Promise<Creat
   }
 
   const primaryEpic = targetRisk.affectedEpics.find((epicKey) => isValidIssueKey(epicKey));
+  let linkedEpic: string | undefined;
   if (primaryEpic) {
     try {
-      await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
+      const linkResponse = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -110,6 +111,8 @@ export async function handler(params: CreateMitigationTaskParams): Promise<Creat
           outwardIssue: { key: primaryEpic },
         }),
       });
+      if (linkResponse.ok) linkedEpic = primaryEpic;
+      else console.warn(`Created ${created.key}, but Jira rejected the link to ${primaryEpic} (HTTP ${linkResponse.status}).`);
     } catch (linkError) {
       console.warn(`Created ${created.key}, but linking to ${primaryEpic} failed:`, linkError);
     }
@@ -122,7 +125,7 @@ export async function handler(params: CreateMitigationTaskParams): Promise<Creat
     ok: true,
     issueKey: created.key,
     issueUrl,
-    ...(primaryEpic ? { linkedEpic: primaryEpic } : {}),
+    ...(linkedEpic ? { linkedEpic } : {}),
     riskId: targetRisk.id,
     summary: taskSummary,
   };

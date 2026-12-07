@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { makeInvoke } from '@forge/bridge';
 import type { ReleasePreMortemResult } from '../../functions/ai/forgeLlmClient';
 import type {
@@ -34,11 +34,13 @@ export function useRiskSnapshot() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
-  const loadExtras = useCallback(async (overrideProjectKey?: string) => {
+  const extrasRequest = useRef(0);
+  const loadExtras = useCallback(async (overrideProjectKey?: string, useDemo = false) => {
+    const requestId = ++extrasRequest.current;
     try {
-      const payload = overrideProjectKey ? { projectKey: overrideProjectKey } : undefined;
+      const payload = { projectKey: overrideProjectKey, demoMode: useDemo };
       const nextExtras = await invoke('getDashboardExtras', payload);
-      if (nextExtras && typeof nextExtras === 'object' && 'blastTargets' in nextExtras) {
+      if (requestId === extrasRequest.current && nextExtras && 'blastTargets' in nextExtras) {
         setExtras(nextExtras);
       }
     } catch {
@@ -74,6 +76,7 @@ export function useRiskSnapshot() {
   }
 
   function toggleDemoMode() {
+    extrasRequest.current++;
     setActionError(null);
     setActionSuccess(null);
     setExtras(null);
@@ -192,11 +195,15 @@ export function useRiskSnapshot() {
         setDemoMode(false);
         setState({ status: 'ready', snapshot: result.snapshot });
       }
-      setActionSuccess(`Saved rule & mapping settings for ${payload.projectKey}.`);
-      await loadExtras(payload.projectKey);
+      if (result.refreshError) {
+        setActionError(`Settings saved for ${payload.projectKey}. ${result.refreshError}`);
+      } else {
+        setActionSuccess(`Saved rule & mapping settings for ${payload.projectKey}.`);
+      }
+      await loadExtras(payload.projectKey, !result.snapshot && demoMode);
     } catch (error) {
       console.error('Could not save settings', error);
-      setActionError('Couldn’t save project settings. Verify repository format and try again.');
+      setActionError(error instanceof Error ? error.message : 'Couldn’t save project settings.');
     } finally {
       setSavingSettings(false);
     }

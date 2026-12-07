@@ -437,6 +437,30 @@ describe('R09 team ownership gap & native fallbacks', () => {
     expect(handoffRisks.some((r) => r.id === 'risk-team-ownership-handoff-PLAT-1-MOBL-2')).toBe(true);
   });
 
+  it('ignores unrelated dependencies and non-blocking issue links for team ownership', () => {
+    const risks = detectTeamOwnershipGap({
+      projectKey: 'PLAT',
+      epics: [makeEpic({ key: 'PLAT-1' }), makeEpic({ key: 'MOBL-2' }), makeEpic({ key: 'SEC-3' })],
+      pages: [],
+      graphEdges: [makeEdge('MOBL-2', 'SEC-3', 'blocks'), makeEdge('PLAT-1', 'MOBL-2', 'relates_to')],
+      teamworkGraph: {
+        available: true,
+        queriedAt: NOW.toISOString(),
+        teamsBySpace: {
+          MOBL: [{ teamId: 't1', displayName: 'Mobile' }],
+          SEC: [{ teamId: 't2', displayName: 'Security' }],
+        },
+        spacesByTeam: {},
+        pageOwners: {},
+        linkedDeployments: [],
+        linkedPullRequests: [],
+      },
+      now: NOW,
+    });
+
+    expect(risks).toEqual([]);
+  });
+
   it('matches stale specs by epic key mention, detects native release drift & missing runbook, and never emits ex/graphql URLs', () => {
     const staleByMention = detectStaleSpec({
       projectKey: 'PLAT',
@@ -723,11 +747,11 @@ describe('Additional R01-R09 edge cases', () => {
     expect(risks.some((r) => r.title.includes('Q4 Mobile Checkout Launch'))).toBe(true);
   });
 
-  it('R10 ignores cross-project blocking edges that do not touch the evaluated project', () => {
+  it('R10 ignores unrelated and resolved blockers when evaluating goals', () => {
     const risks = detectCrossTeamBottleneck({
       projectKey: 'MOBL',
-      epics: [makeEpic({ key: 'MOBL-1', assignee: { accountId: 'acc-1', displayName: 'Alice' } })],
-      graphEdges: [makeEdge('OTHER-1', 'UNRELATED-2', 'blocks')],
+      epics: [makeEpic({ key: 'MOBL-1' }), makeEpic({ key: 'OTHER-2', status: 'Done' })],
+      graphEdges: [makeEdge('OTHER-1', 'UNRELATED-2', 'blocks'), makeEdge('OTHER-2', 'MOBL-1', 'blocks')],
       teamworkGraph: {
         available: true,
         queriedAt: NOW.toISOString(),

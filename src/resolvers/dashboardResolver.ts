@@ -14,7 +14,7 @@ import {
   publishSignedReleasePassport,
 } from '../functions/confluence/publishArtifacts';
 import { discoverJiraProjects } from '../functions/ingestion/scheduledFetch';
-import { getCachedSource, isValidBitbucketRepo, isValidIssueKey, normalizeProjectKey } from '../functions/ingestion/shared';
+import { getCachedSource, isValidBitbucketRepo, isValidIssueKey, isValidProjectKey, normalizeProjectKey } from '../functions/ingestion/shared';
 import { fetchSingleConfluencePageContext } from '../functions/ingestion/teamworkGraph';
 import { handler as createMitigationTaskAction } from '../functions/rovo/createMitigationTask';
 import { recomputeProject } from '../functions/triggers/nightlyRiskRecompute';
@@ -77,7 +77,7 @@ import type {
 } from '../types';
 import { acknowledgeRisk, applyUserRiskActions, dismissRisk } from './dashboardRiskActions';
 
-export type DashboardSnapshot = RiskSnapshot & { source: SnapshotSource };
+export type DashboardSnapshot = RiskSnapshot & { source: SnapshotSource | 'unsynced' };
 
 export interface DashboardExtras {
   projectKey: string;
@@ -235,6 +235,19 @@ function extractProjectKey(context: unknown, payload?: { projectKey?: string }):
   return undefined;
 }
 
+async function requireProjectAdmin(projectKey: string): Promise<void> {
+  if (!isValidProjectKey(projectKey)) throw new Error('Invalid Jira project key.');
+  const response = await api.asUser().requestJira(
+    route`/rest/api/3/mypermissions?projectKey=${projectKey}&permissions=ADMINISTER_PROJECTS`,
+    { headers: { Accept: 'application/json' } },
+  );
+  if (!response.ok) throw new Error('Could not verify Jira project administrator access.');
+  const data = (await response.json()) as { permissions?: { ADMINISTER_PROJECTS?: { havePermission?: boolean } } };
+  if (data.permissions?.ADMINISTER_PROJECTS?.havePermission !== true) {
+    throw new Error('Only Jira project administrators can change Risk Radar settings.');
+  }
+}
+
 async function extractCloudId(context: unknown): Promise<string | undefined> {
   const ctx = context as { cloudId?: unknown; installContext?: unknown } | undefined;
   if (typeof ctx?.cloudId === 'string' && ctx.cloudId.trim().length > 0) {
@@ -304,7 +317,7 @@ export type DashboardFunctions = {
   syncProjectSnapshot: () => DashboardSnapshot;
   dismissRisk: (payload: { riskId: string; projectKey?: string }) => void;
   acknowledgeRisk: (payload: { riskId: string; projectKey?: string }) => void;
-  getDashboardExtras: (payload?: { projectKey?: string }) => DashboardExtras;
+  getDashboardExtras: (payload?: { projectKey?: string; demoMode?: boolean }) => DashboardExtras;
   getDemoScenarioSnapshot: () => DashboardSnapshot;
   createMitigationTask: (payload: { riskId: string; projectKey?: string; summary?: string }) => {
     ok: boolean;
@@ -327,7 +340,7 @@ export type DashboardFunctions = {
     repository?: string;
     gatePolicy?: Partial<GatePolicy>;
     recompute?: boolean;
-  }) => { ok: boolean; snapshot?: DashboardSnapshot };
+  }) => { ok: boolean; snapshot?: DashboardSnapshot; refreshError?: string };
   recordReleasePassport: (payload: {
     projectKey?: string;
     fixVersion?: string;
@@ -491,13 +504,11 @@ async function loadProjectGraphContext(projectKey: string, source: SnapshotSourc
       getCachedSource<GraphDependencyEdge[]>('graph-edges', projectKey),
       getCachedSource<TeamworkGraphContext>('twg-context', projectKey),
     ]);
-    if ((epics && epics.length > 0) || (graphEdges && graphEdges.length > 0)) {
-      return {
-        epics: epics || [],
-        graphEdges: graphEdges || [],
-        teamworkGraph: teamworkGraph || undefined,
-      };
-    }
+    return {
+      epics: epics ?? [],
+      graphEdges: graphEdges ?? [],
+      teamworkGraph: teamworkGraph ?? undefined,
+    };
   }
 
   const fallbackEpics = (
@@ -516,7 +527,7 @@ export const handler = makeResolver<DashboardFunctions>({
     const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
 
     const snapshot = resolved?.snapshot ?? makeEmptySnapshot(projectKey || 'PLAT');
-    const source: SnapshotSource = resolved ? resolved.source : 'live';
+    const source = resolved?.source ?? 'unsynced';
     const userScoped = await applyUserRiskActions(snapshot, accountId);
 
     return { ...userScoped, source };
@@ -559,9 +570,11 @@ export const handler = makeResolver<DashboardFunctions>({
   getDashboardExtras: async ({ context, payload }) => {
     requireAccountId(context.accountId);
     const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
-    const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
+    const resolved = payload?.demoMode
+      ? { snapshot: demoSnapshot, source: 'sample' as const }
+      : await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
     const activeProject = resolved?.snapshot.projectKey ?? projectKey;
-    const source: SnapshotSource = resolved?.source ?? 'sample';
+    const source: SnapshotSource = resolved?.source ?? 'live';
 
     const [history, ruleConfigs, mappings, globalSettings, graphCtx, simCtx, mergedOrg, gatePolicy, ledgerEntries] =
       await Promise.all([
@@ -571,16 +584,16 @@ export const handler = makeResolver<DashboardFunctions>({
         getGlobalSettings(),
         loadProjectGraphContext(activeProject, source),
         loadProjectSimulationContext(activeProject, source),
-        loadMergedOrgGraph(activeProject).catch(() => null),
+        resolved?.source === 'live' ? loadMergedOrgGraph(activeProject).catch(() => null) : null,
         getProjectGatePolicy(activeProject),
         getProjectLedger(activeProject, 25),
       ]);
     const ledgerVerification = verifyLedgerChain(ledgerEntries);
 
-    const effectiveEpics = mergedOrg && mergedOrg.epics.length > 0 ? mergedOrg.epics : graphCtx.epics;
-    const effectiveEdges =
-      mergedOrg && mergedOrg.graphEdges.length > 0 ? mergedOrg.graphEdges : graphCtx.graphEdges;
-    const effectiveTwg = mergedOrg?.teamworkGraph ?? graphCtx.teamworkGraph;
+    const liveGraph = mergedOrg?.source === 'live' ? mergedOrg : null;
+    const effectiveEpics = liveGraph?.epics.length ? liveGraph.epics : graphCtx.epics;
+    const effectiveEdges = liveGraph?.graphEdges.length ? liveGraph.graphEdges : graphCtx.graphEdges;
+    const effectiveTwg = liveGraph?.teamworkGraph ?? graphCtx.teamworkGraph;
 
     const candidateKeys = Array.from(
       new Set([
@@ -707,28 +720,21 @@ export const handler = makeResolver<DashboardFunctions>({
     if (repository && !isValidBitbucketRepo(repository)) {
       throw new Error(`Invalid Bitbucket repository format: ${repository}`);
     }
+    const spaceKeys = Array.from(new Set((payload.spaceKeys || []).map((s) => s.trim().toUpperCase()).filter(Boolean)));
+    await requireProjectAdmin(projectKey);
 
     await setProjectRuleConfig(projectKey, payload.ruleConfigs || []);
     if (payload.gatePolicy) {
-      const rawMin = payload.gatePolicy.minScore;
-      const clampedMin =
-        typeof rawMin === 'number' && Number.isFinite(rawMin)
-          ? Math.max(0, Math.min(100, Math.round(rawMin)))
-          : 50;
-      const sanitizedLabel =
-        (typeof payload.gatePolicy.overrideLabel === 'string'
-          ? payload.gatePolicy.overrideLabel.trim().slice(0, 64)
-          : '') || 'risk-radar-override';
       await setProjectGatePolicy(projectKey, {
         ...payload.gatePolicy,
-        minScore: clampedMin,
-        overrideLabel: sanitizedLabel,
+        overrideLabel: typeof payload.gatePolicy.overrideLabel === 'string'
+          ? payload.gatePolicy.overrideLabel.trim().slice(0, 64)
+          : undefined,
       });
     }
 
     const existing = await getProjectMappings();
     const filtered = existing.filter((m) => normalizeProjectKey(m.projectKey) !== projectKey);
-    const spaceKeys = (payload.spaceKeys || []).map((s) => s.trim().toUpperCase()).filter(Boolean);
     if (spaceKeys.length > 0 || repository) {
       filtered.push({
         projectKey,
@@ -739,16 +745,20 @@ export const handler = makeResolver<DashboardFunctions>({
     await setProjectMappings(filtered);
 
     if (payload.recompute !== false) {
-      const cloudId = (context as { cloudId?: string } | undefined)?.cloudId;
+      const cloudId = await extractCloudId(context);
       const outcome = await recomputeProject(projectKey, {
-        forceFetch: false,
+        forceFetch: true,
         useUserContext: true,
         cloudId,
+      }).catch((error) => {
+        console.warn(`Could not refresh ${projectKey} after saving settings:`, error);
+        return null;
       });
-      if (outcome.snapshot) {
+      if (outcome?.ok && outcome.snapshot) {
         const userScoped = await applyUserRiskActions(outcome.snapshot, accountId);
         return { ok: true, snapshot: { ...userScoped, source: 'live' } };
       }
+      return { ok: true, refreshError: outcome?.errors.jira || `Could not refresh project ${projectKey}.` };
     }
     return { ok: true };
   },
@@ -1090,13 +1100,12 @@ export const handler = makeResolver<DashboardFunctions>({
   simulatePathToGreen: async ({ context, payload }) => {
     requireAccountId(context.accountId);
     const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
-    const source: SnapshotSource = payload?.demoMode ? 'sample' : 'live';
-    const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
-    const effectiveSource = payload?.demoMode ? 'sample' : (resolved?.source ?? source);
-    const activeProject = payload?.demoMode ? 'PLATFORM' : (resolved?.snapshot.projectKey ?? projectKey);
-
-    const simCtx = await loadProjectSimulationContext(activeProject, effectiveSource);
-    const baseSnapshot = payload?.demoMode ? demoSnapshot : (resolved?.snapshot ?? makeEmptySnapshot(activeProject));
+    const resolved = payload?.demoMode
+      ? { snapshot: demoSnapshot, source: 'sample' as const }
+      : await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
+    if (!resolved) throw new Error(`Sync project ${projectKey} before simulating release readiness.`);
+    const { snapshot: baseSnapshot, source } = resolved;
+    const simCtx = await loadProjectSimulationContext(baseSnapshot.projectKey, source);
     const candidates = extractCandidateInterventions(simCtx, baseSnapshot);
     const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 4);
     const selected = Array.isArray(payload?.interventions) ? payload.interventions : [];
@@ -1171,7 +1180,8 @@ export const handler = makeResolver<DashboardFunctions>({
     const accountId = requireAccountId(context.accountId);
     const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
     const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
-    const snapshot = resolved?.snapshot ?? makeEmptySnapshot(projectKey);
+    if (!resolved) throw new Error(`Sync project ${projectKey} before recording a release passport.`);
+    const { snapshot, source } = resolved;
     const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
     const blockingRiskIds = snapshot.risks
       .filter((r) => r.severity === 'critical' || r.severity === 'high')
@@ -1187,7 +1197,7 @@ export const handler = makeResolver<DashboardFunctions>({
       fixVersion: payload?.fixVersion || 'current',
       justification:
         payload?.justification?.trim() ||
-        `Release Passport recorded at ${readiness.verdict} (${readiness.score}/100).`,
+        `Release Passport recorded at ${readiness.verdict} (${readiness.score}/100) using ${source} data.`,
       blockingRiskIds,
     });
     const allEntries = await getProjectLedger(snapshot.projectKey, 25);
@@ -1200,14 +1210,14 @@ export const handler = makeResolver<DashboardFunctions>({
     const resolved = payload?.demoMode
       ? { snapshot: demoSnapshot, source: 'sample' as const }
       : await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
-    const snapshot = resolved?.snapshot ?? makeEmptySnapshot(projectKey);
-    const source = resolved?.source ?? 'sample';
+    if (!resolved) throw new Error(`Sync project ${projectKey} before running a release pre-mortem.`);
+    const { snapshot, source } = resolved;
     const [simCtx, merged] = await Promise.all([
       loadProjectSimulationContext(snapshot.projectKey, source),
-      loadMergedOrgGraph(snapshot.projectKey).catch(() => null),
+      source === 'live' ? loadMergedOrgGraph(snapshot.projectKey).catch(() => null) : null,
     ]);
     const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 4);
-    const shadowEdges = (merged?.graphEdges || []).filter((e) => e.origin === 'shadow');
+    const shadowEdges = (merged?.source === 'live' ? merged.graphEdges : simCtx.graphEdges).filter((e) => e.origin === 'shadow');
     return generateReleasePreMortem({
       projectKey: snapshot.projectKey,
       snapshot,
@@ -1260,8 +1270,8 @@ export const handler = makeResolver<DashboardFunctions>({
     const resolved = await resolveLiveOrSampleSnapshot(requested || undefined, {
       allowSampleFallback: true,
     });
-    const snapshot = resolved?.snapshot ?? demoSnapshot;
-    const source: SnapshotSource = resolved?.source ?? 'sample';
+    if (!resolved) throw new Error(`No Risk Radar snapshot found for ${requested}. Sync the project in Jira first.`);
+    const { snapshot, source } = resolved;
     const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
     const simCtx = await loadProjectSimulationContext(snapshot.projectKey, source);
     const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 3);
@@ -1277,7 +1287,7 @@ export const handler = makeResolver<DashboardFunctions>({
     requireAccountId(context.accountId);
     const useDemo = Boolean(payload?.demoMode);
     const liveSnapshots = useDemo ? [] : await getAllRiskSnapshots().catch(() => []);
-    const merged = useDemo
+    const merged = liveSnapshots.length === 0
       ? {
           projectKeys: ['PLATFORM', 'MOBILE', 'PAYMENTS'],
           epics: [],
@@ -1305,7 +1315,8 @@ export const handler = makeResolver<DashboardFunctions>({
     }
 
     const edges: TopologyEdgeItem[] = [];
-    for (const edge of merged.graphEdges) {
+    const graphEdges = merged.source === source ? merged.graphEdges : [];
+    for (const edge of graphEdges) {
       if (edge.source.type !== 'issue' || edge.target.type !== 'issue') continue;
       const sourceProject = edge.source.projectKey.toUpperCase();
       const targetProject = edge.target.projectKey.toUpperCase();
@@ -1360,7 +1371,7 @@ export const handler = makeResolver<DashboardFunctions>({
 
     const bottlenecks =
       liveSnapshots.length > 0 && !useDemo
-        ? await computeOrgBottlenecks(liveSnapshots, merged.graphEdges).catch(() => [])
+        ? await computeOrgBottlenecks(liveSnapshots, graphEdges).catch(() => [])
         : [];
 
     return {

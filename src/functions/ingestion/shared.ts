@@ -1,4 +1,5 @@
 import type { APIResponse } from '@forge/api';
+import { InvocationError, InvocationErrorCode } from '@forge/events';
 import { kvs } from '@forge/kvs';
 
 export type CacheSource =
@@ -66,14 +67,6 @@ export async function setCachedSource<T extends string | number | boolean | Reco
   await kvs.set(cacheKeyFor(source, projectKey), value);
 }
 
-export async function invalidateProjectCaches(
-  projectKey: string,
-  sources: CacheSource[] = ['jira-epics', 'confluence-pages', 'bitbucket-deployments', 'graph-edges'],
-): Promise<void> {
-  const normalized = normalizeProjectKey(projectKey);
-  await Promise.all(sources.map((source) => kvs.delete(cacheKeyFor(source, normalized))));
-}
-
 export async function isEventProcessed(dedupeKey: string, nowMs = Date.now()): Promise<boolean> {
   try {
     const record = (await kvs.get(dedupeKey)) as DedupeRecord | string | undefined;
@@ -95,7 +88,11 @@ export async function markEventProcessed(
     processedAt: new Date(nowMs).toISOString(),
     expiresAt: nowMs + ttlMs,
   };
-  await kvs.set(dedupeKey, record as unknown as Record<string, unknown>);
+  await kvs.set(dedupeKey, { ...record }, { ttl: { unit: 'SECONDS', value: Math.max(1, Math.ceil(ttlMs / 1000)) } });
+}
+
+export function requestEventRetry() {
+  return new InvocationError({ retryAfter: 30, retryReason: InvocationErrorCode.FUNCTION_RETRY_REQUEST });
 }
 
 export async function fetchWithRetry(

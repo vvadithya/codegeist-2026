@@ -28,7 +28,8 @@ function extractLabelsFromModifiedFields(modifiedFields?: Record<string, unknown
   const raw = modifiedFields?.labels;
   if (!Array.isArray(raw)) return [];
   return raw
-    .map((item) => (typeof item === 'string' ? item : (item as { name?: string })?.name || ''))
+    .map((item) => (typeof item === 'string' ? item : (item as { name?: unknown })?.name))
+    .filter((label): label is string => typeof label === 'string')
     .map((l) => l.trim().toLowerCase())
     .filter(Boolean);
 }
@@ -83,12 +84,10 @@ export async function handler(
     const overrideTarget = policy.overrideLabel.trim().toLowerCase();
     let hasOverride = false;
     if (overrideTarget.length > 0) {
-      const modifiedLabels = extractLabelsFromModifiedFields(payload.modifiedFields);
-      hasOverride = modifiedLabels.includes(overrideTarget);
-      if (!hasOverride) {
-        const existingLabels = await fetchIssueLabels(issueKey);
-        hasOverride = existingLabels.includes(overrideTarget);
-      }
+      const labels = payload.modifiedFields && Object.hasOwn(payload.modifiedFields, 'labels')
+        ? extractLabelsFromModifiedFields(payload.modifiedFields)
+        : await fetchIssueLabels(issueKey);
+      hasOverride = labels.includes(overrideTarget);
     }
 
     const fromName = payload.transition?.from?.name || 'Current';
@@ -99,16 +98,21 @@ export async function handler(
       .map((r) => r.id);
 
     if (hasOverride) {
-      await appendLedgerEntry({
-        projectKey,
-        eventType: 'BREAK_GLASS_OVERRIDE',
-        score: readiness.score,
-        verdict: readiness.verdict,
-        actorAccountId: payload.user?.accountId || 'unknown',
-        issueKey,
-        justification: `Break-glass label '${policy.overrideLabel}' allowed transition ${fromName} → ${toName}.`,
-        blockingRiskIds,
-      });
+      try {
+        await appendLedgerEntry({
+          projectKey,
+          eventType: 'BREAK_GLASS_OVERRIDE',
+          score: readiness.score,
+          verdict: readiness.verdict,
+          actorAccountId: payload.user?.accountId || 'unknown',
+          issueKey,
+          justification: `Break-glass label '${policy.overrideLabel}' allowed transition ${fromName} → ${toName}.`,
+          blockingRiskIds,
+        });
+      } catch (error) {
+        console.error('Could not audit the release gate override:', error);
+        return { result: false, errorMessage: 'Risk Radar could not record the override. Retry the transition to preserve its audit trail.' };
+      }
       return { result: true };
     }
 

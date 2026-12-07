@@ -47,6 +47,7 @@ export function ReadinessHero({
   onIssuePassport,
 }: ReadinessHeroProps) {
   const isLive = snapshot.source === 'live';
+  const isUnsynced = snapshot.source === 'unsynced';
   const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
   const computedAt = new Intl.DateTimeFormat(undefined, {
     dateStyle: 'medium',
@@ -70,12 +71,12 @@ export function ReadinessHero({
       <Stack space="space.150">
         <Inline spread="space-between" space="space.200" alignBlock="center" shouldWrap>
           <Inline space="space.150" alignBlock="center" shouldWrap>
-            <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>{readiness.verdict}</Lozenge>
+            {!isUnsynced && <Lozenge appearance={VERDICT_LOZENGE_APPEARANCE[readiness.verdict]}>{readiness.verdict}</Lozenge>}
             <Heading as="h2" size="medium">
-              Release Readiness: {readiness.score}/100
+              {isUnsynced ? 'Release readiness unavailable' : `Release Readiness: ${readiness.score}/100`}
             </Heading>
             <Lozenge appearance={isLive ? 'success' : 'default'}>
-              {isLive ? 'Live data' : 'Sample data'}
+              {isUnsynced ? 'Not synced' : isLive ? 'Live data' : 'Sample data'}
             </Lozenge>
             <Lozenge appearance={twgConnected ? 'inprogress' : 'default'}>
               {twgConnected
@@ -90,7 +91,7 @@ export function ReadinessHero({
             <Button onClick={onReload} isDisabled={isBusy}>
               Refresh
             </Button>
-            {onIssuePassport && (
+            {onIssuePassport && !isUnsynced && (
               <Button appearance="subtle" onClick={onIssuePassport} isDisabled={isBusy}>
                 Issue Release Passport
               </Button>
@@ -101,13 +102,13 @@ export function ReadinessHero({
           </Inline>
         </Inline>
 
-        <ProgressBar
+        {!isUnsynced && <ProgressBar
           ariaLabel="Release readiness score"
           value={Math.max(0, Math.min(1, readiness.score / 100))}
           appearance={readiness.verdict === 'SHIP' ? 'success' : 'default'}
-        />
+        />}
 
-        {readiness.topReasons.length > 0 && (
+        {!isUnsynced && readiness.topReasons.length > 0 && (
           <Text color="color.text.subtle">
             {readiness.verdict === 'SHIP'
               ? `Gate status: ${readiness.topReasons[0]}`
@@ -129,7 +130,7 @@ export function ReadinessHero({
             </Inline>
           )}
 
-        {optimalPlan && optimalPlan.steps.length > 0 && (
+        {!isUnsynced && optimalPlan && optimalPlan.steps.length > 0 && (
           <Text color="color.text.subtle">
             Shortest Path to {optimalPlan.targetVerdict}: complete {optimalPlan.steps.length} item(s) to move{' '}
             {optimalPlan.baselineVerdict} ({optimalPlan.baselineScore}) → {optimalPlan.projectedVerdict} (
@@ -137,13 +138,15 @@ export function ReadinessHero({
           </Text>
         )}
 
-        <Inline spread="space-between" space="space.200" shouldWrap>
+        {isUnsynced ? (
+          <Text color="color.text.subtle">Sync {snapshot.projectKey} to calculate release readiness from Jira data.</Text>
+        ) : <Inline spread="space-between" space="space.200" shouldWrap>
           <Text color="color.text.subtle">
             {snapshot.projectKey} · Computed {computedAt} UTC · Trend: {snapshot.summary.trend} ·{' '}
             {readiness.blockingCount} blocking risks
           </Text>
           {deltaText && <Text color="color.text.subtle">{deltaText}</Text>}
-        </Inline>
+        </Inline>}
       </Stack>
     </Box>
   );

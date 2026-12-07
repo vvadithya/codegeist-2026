@@ -76,9 +76,11 @@ export function detectCrossTeamBottleneck(context: R10Context): Risk[] {
 
   // 2. Unresolved cross-project blockers touching this project and threatening linked Atlassian Goals.
   const goals = teamworkGraph.projectGoals?.[normalizedProject] || [];
+  const closedIssueKeys = new Set(epics.filter((epic) => isEpicClosed(epic.status)).map((epic) => epic.key.toUpperCase()));
   const blockingEdges = graphEdges.filter((edge) => {
     if (edge.source.type !== 'issue' || edge.target.type !== 'issue') return false;
     if (edge.relationship !== 'blocks' && edge.relationship !== 'depends_on') return false;
+    if (closedIssueKeys.has(edge.source.id.toUpperCase()) || closedIssueKeys.has(edge.target.id.toUpperCase())) return false;
     const srcProj = edge.source.projectKey.toUpperCase();
     const tgtProj = edge.target.projectKey.toUpperCase();
     return srcProj !== tgtProj && (srcProj === normalizedProject || tgtProj === normalizedProject);

@@ -141,15 +141,15 @@ export async function recomputeProject(
     if (syncResult.availability.jira) {
       epics = syncResult.epics;
       graphEdges = syncResult.graphEdges;
-    } else if (previousSnapshot) {
+    } else {
       return {
         ok: false,
         projectKey,
         baseUrl,
-        computedAt: previousSnapshot.computedAt,
-        riskCount: previousSnapshot.risks.length,
-        verifiedReadBack: true,
-        skippedOverwrite: true,
+        computedAt: previousSnapshot?.computedAt,
+        riskCount: previousSnapshot?.risks.length ?? 0,
+        verifiedReadBack: Boolean(previousSnapshot),
+        skippedOverwrite: Boolean(previousSnapshot),
         snapshot: previousSnapshot,
         availability,
         errors,
@@ -210,7 +210,7 @@ export async function recomputeProject(
       high: snapshot.summary.bySeverity.high,
       medium: snapshot.summary.bySeverity.medium,
       low: snapshot.summary.bySeverity.low,
-    });
+    }).catch((error) => console.warn(`Could not update readiness history for ${projectKey}:`, error));
   }
   const storedSnapshot = await getRiskSnapshot(projectKey);
   const verifiedReadBack = Boolean(

@@ -15,6 +15,12 @@ const ENTITY_KEY = 'release-ledger';
 const INDEX_BY_PROJECT = 'by-project';
 export const GENESIS_HASH = 'GENESIS';
 
+class LedgerAppendConflict extends Error {}
+
+function successorKey(projectKey: string, prevHash: string): string {
+  return `next:${projectKey}:${prevHash}`;
+}
+
 export interface AppendLedgerInput {
   projectKey: string;
   eventType: ReleaseLedgerEventType;
@@ -63,28 +69,33 @@ export async function getProjectLedger(
   limit = 25,
 ): Promise<ReleaseLedgerEntry[]> {
   const normalized = normalizeProjectKey(projectKey);
-  try {
-    const query = kvs
-      .entity<ReleaseLedgerEntry>(ENTITY_KEY)
-      .query()
-      .index(INDEX_BY_PROJECT, { partition: [normalized] });
-    const entries: ReleaseLedgerEntry[] = [];
-    let cursor: string | undefined;
+  const entity = kvs.entity<ReleaseLedgerEntry>(ENTITY_KEY);
+  const query = entity.query().index(INDEX_BY_PROJECT, { partition: [normalized] });
+  const entries: ReleaseLedgerEntry[] = [];
+  let cursor: string | undefined;
 
-    do {
-      const page = await (cursor ? query.cursor(cursor) : query).getMany();
-      entries.push(...page.results.map((r) => r.value));
-      cursor = page.nextCursor;
-    } while (cursor);
+  do {
+    const page = await (cursor ? query.cursor(cursor) : query).getMany();
+    entries.push(...page.results.map((r) => r.value));
+    cursor = page.nextCursor;
+  } while (cursor);
 
-    const chronological = entries.sort(
-      (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp) || a.id.localeCompare(b.id),
-    );
-    return chronological.slice(-Math.max(1, limit));
-  } catch (error) {
-    console.error(`Failed to read release ledger for ${normalized}:`, error);
-    return [];
+  entries.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp) || a.id.localeCompare(b.id));
+
+  // The index is eventually consistent. Read any newly committed successors by key.
+  for (;;) {
+    const last = entries.at(-1);
+    const previousHash = last?.entryHash ?? GENESIS_HASH;
+    const next = await entity.get(successorKey(normalized, previousHash));
+    if (!next) break;
+    if (next.prevHash !== previousHash || next.projectKey !== normalized ||
+        !Number.isFinite(Date.parse(next.timestamp)) ||
+        (last && Date.parse(next.timestamp) <= Date.parse(last.timestamp))) {
+      throw new Error(`Invalid release ledger successor for ${normalized}.`);
+    }
+    entries.push(next);
   }
+  return entries.slice(-Math.max(1, limit));
 }
 
 /**
@@ -93,17 +104,11 @@ export async function getProjectLedger(
  */
 export async function prepareLedgerEntry(input: AppendLedgerInput): Promise<ReleaseLedgerEntry> {
   const projectKey = normalizeProjectKey(input.projectKey);
-  const existing = await getProjectLedger(projectKey, 200);
-  const prevHash =
-    existing.length > 0 ? existing[existing.length - 1].entryHash : GENESIS_HASH;
-
-  const lastTs = existing.length > 0 ? Date.parse(existing[existing.length - 1].timestamp) : 0;
-  const resolvedMs = input.timestamp
-    ? Date.parse(input.timestamp)
-    : Math.max(Date.now(), Number.isFinite(lastTs) ? lastTs + 1 : Date.now());
-  const timestamp = Number.isFinite(resolvedMs)
-    ? new Date(resolvedMs).toISOString()
-    : new Date().toISOString();
+  const [last] = await getProjectLedger(projectKey, 1);
+  const prevHash = last?.entryHash ?? GENESIS_HASH;
+  const lastTs = last ? Date.parse(last.timestamp) : -Infinity;
+  const requestedTs = input.timestamp ? Date.parse(input.timestamp) : Date.now();
+  const timestamp = new Date(Math.max(Number.isFinite(requestedTs) ? requestedTs : Date.now(), lastTs + 1)).toISOString();
   const id = `${projectKey}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
   const unsigned: Omit<ReleaseLedgerEntry, 'entryHash'> = {
@@ -132,7 +137,17 @@ export async function prepareLedgerEntry(input: AppendLedgerInput): Promise<Rele
  * Persists a prepared ledger entry into Forge Entity Storage.
  */
 export async function persistLedgerEntry(entry: ReleaseLedgerEntry): Promise<ReleaseLedgerEntry> {
-  await kvs.entity<ReleaseLedgerEntry>(ENTITY_KEY).set(entry.id, entry);
+  const entity = kvs.entity<ReleaseLedgerEntry>(ENTITY_KEY);
+  const key = successorKey(entry.projectKey, entry.prevHash);
+  try {
+    // One atomic write per predecessor keeps simultaneous invocations from forking the chain.
+    await entity.set(key, entry, { keyPolicy: 'FAIL_IF_EXISTS' });
+  } catch (error) {
+    const existing = await entity.get(key);
+    if (existing?.entryHash === entry.entryHash) return existing;
+    if (existing) throw new LedgerAppendConflict(`The release ledger for ${entry.projectKey} advanced during this write.`);
+    throw error;
+  }
   return entry;
 }
 
@@ -140,8 +155,14 @@ export async function persistLedgerEntry(entry: ReleaseLedgerEntry): Promise<Rel
  * Appends a new SHA-256 hash-chained governance event to the project's release ledger.
  */
 export async function appendLedgerEntry(input: AppendLedgerInput): Promise<ReleaseLedgerEntry> {
-  const entry = await prepareLedgerEntry(input);
-  return persistLedgerEntry(entry);
+  for (let attempt = 0; ; attempt++) {
+    const entry = await prepareLedgerEntry(input);
+    try {
+      return await persistLedgerEntry(entry);
+    } catch (error) {
+      if (!(error instanceof LedgerAppendConflict) || attempt >= 3) throw error;
+    }
+  }
 }
 
 /**

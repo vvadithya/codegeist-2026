@@ -22,7 +22,8 @@ vi.mock('@forge/kvs', () => ({
       }
       return {
         get: async (key: string) => map!.get(key),
-        set: async (key: string, value: unknown) => {
+        set: async (key: string, value: unknown, options?: { keyPolicy?: string }) => {
+          if (options?.keyPolicy === 'FAIL_IF_EXISTS' && map!.has(key)) throw new Error('Key already exists');
           map!.set(key, value);
         },
         query: () => ({
@@ -49,6 +50,18 @@ beforeEach(() => {
 });
 
 describe('SHA-256 releaseLedger', () => {
+  it('appends concurrent events without forking and keeps a backdated event in chain order', async () => {
+    const input = { projectKey: 'PLAT', eventType: 'BREAK_GLASS_OVERRIDE', score: 35, verdict: 'HOLD' } as const;
+    await Promise.all([
+      appendLedgerEntry({ ...input, timestamp: '2026-12-07T10:00:00.000Z' }),
+      appendLedgerEntry({ ...input, timestamp: '2026-12-07T10:00:00.000Z' }),
+    ]);
+    await appendLedgerEntry({ ...input, timestamp: '2026-12-06T09:00:00.000Z' });
+    const ledger = await getProjectLedger('PLAT');
+    expect(ledger).toHaveLength(3);
+    expect(verifyLedgerChain(ledger)).toEqual({ valid: true, checkedCount: 3 });
+    expect(ledger[2].timestamp > ledger[1].timestamp).toBe(true);
+  });
   it('chains entries with SHA-256 digests and verifies intact chains', async () => {
     const first = await appendLedgerEntry({
       projectKey: 'MOBL',

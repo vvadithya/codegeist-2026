@@ -77,7 +77,7 @@ beforeEach(() => {
   confluenceMock.mockReset().mockResolvedValue(jsonResponse({ results: [] }));
 });
 
-describe('ingestion deduplication and cache invalidation', () => {
+describe('ingestion deduplication and cache refresh', () => {
   it('enforces a 24-hour deduplication window', async () => {
     const t0 = Date.parse('2026-12-07T00:00:00Z');
     await markEventProcessed('evt-1', 24 * 60 * 60 * 1000, t0);
@@ -86,7 +86,7 @@ describe('ingestion deduplication and cache invalidation', () => {
     expect(await isEventProcessed('evt-1', t0 + 24 * 60 * 60 * 1000 + 1)).toBe(false);
   });
 
-  it('invalidates project-keyed caches on Jira, Confluence, and Bitbucket updates idempotently', async () => {
+  it('refreshes Jira and Confluence caches idempotently and retains cached deployments on failure', async () => {
     await setProjectMappings([{ projectKey: 'PLAT', spaceKeys: ['ARCH'], repository: 'org/api' }]);
     kvRecords.set(cacheKeyFor('jira-epics', 'PLAT'), [{ key: 'PLAT-1' }]);
     kvRecords.set(cacheKeyFor('confluence-pages', 'PLAT'), [{ id: '101' }]);
@@ -117,7 +117,7 @@ describe('ingestion deduplication and cache invalidation', () => {
     });
     expect(kvRecords.get(cacheKeyFor('confluence-pages', 'PLAT'))).toEqual([]);
 
-    await bitbucketHandler({
+    await expect(bitbucketHandler({
       eventKey: 'deployment_updated',
       date: '2026-12-07T00:00:00Z',
       deployment: {
@@ -127,8 +127,24 @@ describe('ingestion deduplication and cache invalidation', () => {
         state: { name: 'SUCCESSFUL' },
         repository: { full_name: 'org/api' },
       },
-    });
-    expect(kvRecords.has(cacheKeyFor('bitbucket-deployments', 'PLAT'))).toBe(false);
+    })).rejects.toThrow();
+    expect(kvRecords.get(cacheKeyFor('bitbucket-deployments', 'PLAT'))).toEqual([{ id: 'd1' }]);
+  });
+
+  it('requests a Forge retry without writing an empty snapshot after a failed Jira fetch', async () => {
+    const updated = '2026-12-07T04:00:00.000+0400';
+    const event = { eventType: 'avi:jira:updated:issue', issue: { id: '2', key: 'NEW-1', fields: { updated } } };
+    const dedupeKey = `webhook:jira:2:${Date.parse(updated)}`;
+    jiraMock.mockResolvedValue(jsonResponse({}, 403));
+    const result = await jiraHandler(event);
+    expect(result).toMatchObject({ _retry: true, retryOptions: { retryReason: 'FUNCTION_RETRY_REQUEST' } });
+    expect(await getRiskSnapshot('NEW')).toBeNull();
+    expect(await isEventProcessed(dedupeKey)).toBe(false);
+
+    jiraMock.mockResolvedValue(jsonResponse({ issues: [] }));
+    await jiraHandler(event);
+    expect(await getRiskSnapshot('NEW')).toMatchObject({ projectKey: 'NEW' });
+    expect(await isEventProcessed(dedupeKey)).toBe(true);
   });
 });
 

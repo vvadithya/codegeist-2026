@@ -23,7 +23,7 @@ import type {
 } from '../types';
 import { listLiveProjectKeys, type SnapshotSource } from './liveSnapshots';
 import { getConfiguredProjects, getProjectMappings, getProjectRuleConfig } from './riskConfig';
-import { getAllRiskSnapshots, getRiskSnapshot } from './riskSnapshots';
+import { getRiskSnapshot } from './riskSnapshots';
 
 const MAX_MERGED_PROJECTS = 12;
 
@@ -102,21 +102,19 @@ export async function loadProjectSimulationContext(
         getCachedSource<TeamworkGraphContext>('twg-context', projectKey),
       ]);
 
-    if (epics || graphEdges) {
-      return {
-        projectKey,
-        epics: epics || [],
-        pages: pages || [],
-        deployments: deployments || [],
-        graphEdges: graphEdges || [],
-        ruleConfigs: ruleConfigMap,
-        projectRepoMap,
-        projectSpaceMap,
-        projectVersions: projectVersions || [],
-        teamworkGraph: teamworkGraph || emptyTeamworkGraphContext(false),
-        previousSnapshot,
-      };
-    }
+    return {
+      projectKey,
+      epics: epics ?? [],
+      pages: pages ?? [],
+      deployments: deployments ?? [],
+      graphEdges: graphEdges ?? [],
+      ruleConfigs: ruleConfigMap,
+      projectRepoMap,
+      projectSpaceMap,
+      projectVersions: projectVersions ?? [],
+      teamworkGraph: teamworkGraph ?? emptyTeamworkGraphContext(false),
+      previousSnapshot,
+    };
   }
 
   return {
@@ -232,6 +230,7 @@ export async function findProjectsImpactedByIssue(issueKeyInput: string): Promis
   if (!issueKey || !sourceProject) return [];
 
   const merged = await loadMergedOrgGraph(sourceProject);
+  if (merged.source !== 'live') return [];
   const impacted = new Set<string>();
 
   for (const edge of merged.graphEdges) {
@@ -338,8 +337,4 @@ export async function computeOrgBottlenecks(
   }
 
   return results;
-}
-
-export async function getAllSnapshotsSafe(): Promise<RiskSnapshot[]> {
-  return getAllRiskSnapshots().catch(() => []);
 }

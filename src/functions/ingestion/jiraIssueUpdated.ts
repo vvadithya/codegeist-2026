@@ -2,10 +2,10 @@ import { findProjectsImpactedByIssue } from '../../storage/orgGraph';
 import type { JiraIssueUpdatedPayload } from '../../types/ingestion';
 import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import {
-  invalidateProjectCaches,
   isEventProcessed,
   markEventProcessed,
   normalizeProjectKey,
+  requestEventRetry,
 } from './shared';
 
 export interface ForgeJiraEvent {
@@ -25,9 +25,12 @@ export interface ForgeJiraEvent {
   timestamp?: number | string;
 }
 
-const RELEVANT_FIELDS = new Set(['status', 'fixVersions', 'assignee', 'issuelinks', 'labels', 'summary']);
+const RELEVANT_FIELDS = new Set([
+  'status', 'fixversions', 'assignee', 'issuelinks', 'labels', 'summary', 'description', 'parent',
+  'issueparentassociation', 'issuetype', 'project',
+]);
 
-export async function handler(payload: JiraIssueUpdatedPayload | ForgeJiraEvent): Promise<void> {
+export async function handler(payload: JiraIssueUpdatedPayload | ForgeJiraEvent) {
   try {
     const issueKey = payload.issue?.key;
     const issueId = payload.issue?.id || issueKey;
@@ -40,33 +43,38 @@ export async function handler(payload: JiraIssueUpdatedPayload | ForgeJiraEvent)
     }
 
     const projectKey = normalizeProjectKey(issueKey.split('-')[0]);
-    const timestamp = payload.timestamp ?? Date.now();
-    const dedupeKey = `webhook:jira:${issueId}:${timestamp}`;
+    const updated = payload.issue?.fields?.updated;
+    const updatedMs = typeof updated === 'string' ? Date.parse(updated) : NaN;
+    const eventTime = payload.timestamp ?? (Number.isFinite(updatedMs) ? updatedMs : undefined);
+    const dedupeKey = eventTime === undefined ? undefined : `webhook:jira:${issueId}:${eventTime}`;
 
-    if (await isEventProcessed(dedupeKey)) {
+    if (dedupeKey && await isEventProcessed(dedupeKey)) {
       return;
     }
 
-    await invalidateProjectCaches(projectKey, ['jira-epics', 'graph-edges']);
-    await recomputeProject(projectKey, { forceFetch: true });
+    const result = await recomputeProject(projectKey, { forceFetch: true });
+    if (!result.ok) throw new Error(result.errors.jira || `Could not refresh ${projectKey}.`);
 
     // Cross-project webhook fan-out: recompute downstream projects waiting on this issue.
     const impactedProjects = await findProjectsImpactedByIssue(issueKey).catch(() => []);
+    const failedProjects: string[] = [];
     for (const downstreamProject of impactedProjects) {
       try {
-        await invalidateProjectCaches(downstreamProject, ['jira-epics', 'graph-edges']);
-        await recomputeProject(downstreamProject, { forceFetch: true });
+        const downstream = await recomputeProject(downstreamProject, { forceFetch: true });
+        if (!downstream.ok) throw new Error(downstream.errors.jira || `Could not refresh ${downstreamProject}.`);
       } catch (err) {
         console.warn(`Downstream fan-out recompute failed for ${downstreamProject}:`, err);
+        failedProjects.push(downstreamProject);
       }
     }
+    if (failedProjects.length) throw new Error(`Could not refresh downstream projects: ${failedProjects.join(', ')}.`);
 
-    await markEventProcessed(dedupeKey);
+    if (dedupeKey) await markEventProcessed(dedupeKey);
 
     console.log(`Processed Jira update for ${issueKey} (project: ${projectKey})`);
   } catch (error) {
     console.error('Jira update handler failed:', error);
-    throw error;
+    return requestEventRetry();
   }
 }
 
@@ -75,7 +83,7 @@ function isRelevantChange(payload: JiraIssueUpdatedPayload | ForgeJiraEvent): bo
   if (!items || items.length === 0) return true;
 
   return items.some((item) => {
-    const field = item.field || '';
+    const field = item.field?.toLowerCase() ?? '';
     return RELEVANT_FIELDS.has(field) || field.startsWith('customfield_');
   });
 }

@@ -1,5 +1,5 @@
 import { invoke, view } from '@forge/bridge';
-import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 interface TopologyProjectNode {
@@ -73,22 +73,24 @@ function App() {
   const [syncingAll, setSyncingAll] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const { current: loadState } = useRef({ requestId: 0 });
   const loadData = useCallback(async (useDemo: boolean) => {
+    const requestId = ++loadState.requestId;
     setLoading(true);
     try {
       const res = (await invoke('getTopologyData', { demoMode: useDemo })) as TopologyData;
+      if (requestId !== loadState.requestId) return;
       setData(res);
-      if (res.projects.length > 0) {
-        setSelectedProject((prev) =>
-          res.projects.some((p) => p.projectKey === prev) ? prev : res.projects[0].projectKey,
-        );
-      }
+      setSelectedProject((prev) =>
+        res.projects.some((p) => p.projectKey === prev) ? prev : res.projects[0]?.projectKey ?? '',
+      );
     } catch (err) {
+      if (requestId !== loadState.requestId) return;
       setBanner(`Failed to load topology data: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setLoading(false);
+      if (requestId === loadState.requestId) setLoading(false);
     }
-  }, []);
+  }, [loadState]);
 
   async function handleSyncAll() {
     setSyncingAll(true);
@@ -110,8 +112,8 @@ function App() {
       setBanner(
         `Synced ${res.syncedProjects.length} projects (${syncedList}).${failedSuffix}${remainingSuffix}`,
       );
-      setDemoMode(false);
-      await loadData(false);
+      if (demoMode) setDemoMode(false);
+      else await loadData(false);
     } catch (err) {
       setBanner(`Couldn't sync all projects: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -121,8 +123,12 @@ function App() {
 
   useEffect(() => {
     void view.theme.enable().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
     void loadData(demoMode);
-  }, [demoMode, loadData]);
+    return () => { loadState.requestId++; };
+  }, [demoMode, loadData, loadState]);
 
   const visibleProjects = useMemo(() => {
     const all = data?.projects || [];
