@@ -40,6 +40,14 @@ modules:
       viewportContainer: popup
       resolver:
         function: dashboard-resolver
+  confluence:contentAction:
+    - key: risk-radar-spec-action
+      title: Risk Radar Spec Status
+      resource: spec-byline
+      render: native
+      viewportSize: medium
+      resolver:
+        function: dashboard-resolver
   rovo:agent:
     - key: risk-radar-agent
       name: Risk Radar
