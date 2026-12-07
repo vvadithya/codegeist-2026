@@ -1,3 +1,5 @@
+![Cross-Project Risk Radar](assets/diagrams/readme-hero-banner.png)
+
 # Cross-Project Risk Radar
 
 A native Atlassian Forge app for software teams that turns scattered Jira dependencies, Confluence specs, release versions, and Teamwork Graph ownership into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness score—inside Jira, Confluence, Rovo Chat, and IDE coding agents.
@@ -28,35 +30,61 @@ All of that information already sits inside Jira, Confluence, and Atlassian Team
 
 ## Screenshots (Live on Atlassian Cloud)
 
-### Rovo Agent + Project Command Center (`MOBL · HOLD 23/100 · Teamwork Graph Connected`)
-Ask Rovo whether a project can ship and get the exact same score, verdict, trend delta, and cited Jira issues shown in the dashboard.
+### 1. Rovo Agent + Project Command Center (`MOBL · HOLD 23/100 · Teamwork Graph Connected`)
+Ask Rovo whether a project can ship and get the exact same score, verdict, trend delta (`27 → 23`), and cited Jira issues shown in the dashboard.
 
 ![Rovo Agent and Project Command Center](assets/screenshots/05-rovo-chat.png)
 
-### Portfolio Risk Radar (`jira:globalPage`)
-Org-wide view across all synced projects with aligned verdict colors (`HOLD` red, `CAUTION` amber, `SHIP` green) and Teamwork Graph connection status.
+### 2. Portfolio Risk Radar (`jira:globalPage`)
+Org-wide view across **22 live Jira projects** with aligned verdict colors (`HOLD` red, `CAUTION` amber, `SHIP` green) and Teamwork Graph connection status.
 
 ![Portfolio Risk Radar](assets/screenshots/01-portfolio-radar.png)
 
-### Analytics & Trends (`jira:projectPage` — Analytics Tab)
-Breakdown by severity, rule category (`R01`–`R09`), and rolling snapshot history so teams can see whether risk is improving or slipping over time.
-
-![Analytics and Trends](assets/screenshots/02-command-center-analytics.png)
-
-### Visual Blast Radius Cascade (`jira:projectPage` — Blast Radius Tab)
-Impact-colored hotspot bars paired with a step-by-step multi-hop dependency cascade (`ROOT BLOCKER` → `Hop 1` → `Hop 2`, shown live on `LEO-9 → LEO-10 → MOBL-5`) and primary gate blockers right under the Readiness Hero.
+### 3. Visual Blast Radius Cascade (`jira:projectPage` — Blast Radius Tab)
+Impact-colored hotspot bars paired with a step-by-step multi-hop dependency cascade (`ROOT BLOCKER` → `Hop 1` → `Hop 2`, shown live on `LEO-9 → LEO-10 → MOBL-5`) and **Primary gate blockers** right under the Readiness Hero.
 
 ![Visual Blast Radius Cascade](assets/screenshots/06-blast-radius-cascade.png)
 
-### Issue Risk & Blast Radius (`jira:issuePanel`)
-Embedded directly inside any Jira issue (`MOBL-2` shown below) with downstream impact, active risks for that issue, and one-click **Create Task** / **Post Alert** actions.
+### Every Live Surface in Action (5/5 Native UI Kit Modules)
 
-![Jira Issue Panel](assets/screenshots/03-issue-panel-blast-radius.png)
-
-### Confluence Spec Freshness Byline (`confluence:contentBylineItem`)
-Lives right under the Confluence page title to check live page freshness, resolve Teamwork Graph context, and flag **`DRIFT DETECTED`** when specs go stale (`1278d` shown below) or trail active Jira epics.
-
-![Confluence Spec Freshness Byline](assets/screenshots/04-confluence-spec-byline.png)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Risk Register &amp; Human-Confirmed Mitigation Modal</strong><br />
+      <sub>Searchable filter bar + confirmation modal attaching evidence links before writing a Jira Task.</sub><br /><br />
+      <img src="assets/screenshots/07-risk-register-remediation.png" alt="Risk Register and Create Mitigation Task Modal" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Analytics &amp; 14-Point Trend History</strong><br />
+      <sub>Severity breakdown, <code>R01</code>–<code>R09</code> rule hotspots (including <code>R09 Team Ownership Gap</code>), and score trend.</sub><br /><br />
+      <img src="assets/screenshots/02-command-center-analytics.png" alt="Analytics and Trends" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Jira Issue Panel (<code>jira:issuePanel</code>)</strong><br />
+      <sub>Downstream blast radius, active risks, and 1-click <b>Create Task</b> / <b>Post Alert</b> right inside <code>MOBL-2</code>.</sub><br /><br />
+      <img src="assets/screenshots/03-issue-panel-blast-radius.png" alt="Jira Issue Panel" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Jira Dashboard Gadget (<code>jira:dashboardGadget</code>)</strong><br />
+      <sub>Live <b>Release Readiness Radar</b> widget on a Jira Dashboard with project switcher and top gate signals.</sub><br /><br />
+      <img src="assets/screenshots/09-dashboard-gadget.png" alt="Jira Dashboard Gadget" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Confluence Spec Freshness Byline (<code>confluence:contentBylineItem</code>)</strong><br />
+      <sub>Checks live Confluence REST v2 + Teamwork Graph page status to flag stale specs (<code>DRIFT DETECTED · 1278d</code>).</sub><br /><br />
+      <img src="assets/screenshots/04-confluence-spec-byline.png" alt="Confluence Spec Freshness Byline" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>Per-Project Rules (<code>R01–R09</code>) &amp; Space Mapping</strong><br />
+      <sub>Toggle rules individually, map Confluence space keys / Bitbucket repos, and recompute snapshots on demand.</sub><br /><br />
+      <img src="assets/screenshots/08-rules-settings.png" alt="Rules and Settings Tab" />
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -82,6 +110,13 @@ Lives right under the Confluence page title to check live page freshness, resolv
 
 ## Architecture & Risk Rules
 
+![Cross-Project Risk Radar Architecture](assets/diagrams/architecture-overview.png)
+
+![Release Readiness Gate and 9 Deterministic Rules](assets/diagrams/readiness-gate-rules.png)
+
+<details>
+<summary>Mermaid source diagram (text version)</summary>
+
 ```mermaid
 flowchart TB
   J["Jira REST v3\nEpics, Children, 3-Hop Links,\nVersions, Project Discovery"] --> ING["Forge Ingestion & Event Triggers"]
@@ -93,6 +128,8 @@ flowchart TB
   KVS --> ROVO["Rovo Agent + rovo:skill"]
   KVS --> MCP["4-Tool Atlassian MCP"]
 ```
+
+</details>
 
 All nine rules live in [`src/risk/rules/`](src/risk/rules/) as pure TypeScript functions with zero `@forge/*` runtime imports:
 
@@ -180,8 +217,9 @@ npm run seed:demo
 ```text
 ├── .github/workflows/ci.yml        # Typecheck, ESLint, Vitest CI
 ├── assets/
+│   ├── diagrams/                   # Editorial hero banner, architecture diagram & readiness gate visual
 │   ├── marketplace/                # App icon (144x144) & hero banner (1840x900)
-│   └── screenshots/                # Live production screenshots (all 5 surfaces + Rovo)
+│   └── screenshots/                # 9 live production screenshots (all 5 UI Kit surfaces + Rovo)
 ├── docs/                           # Architecture, winning execution plan, demo script & Devpost pack
 ├── fixtures/                       # Deterministic JSON fixtures for offline tests & Demo Scenario
 ├── scripts/seed-demo.mjs           # 1-command Jira + Confluence demo seeder
