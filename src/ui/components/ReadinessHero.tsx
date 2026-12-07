@@ -11,6 +11,7 @@ import {
 } from '@forge/react';
 import type { DashboardSnapshot } from '../../resolvers/dashboardResolver';
 import { computeReleaseReadiness } from '../../risk/readiness';
+import type { PathToGreenPlan } from '../../types';
 import { VERDICT_LOZENGE_APPEARANCE } from './chartColors';
 
 const heroStyle = xcss({
@@ -27,9 +28,11 @@ interface ReadinessHeroProps {
   demoMode: boolean;
   isBusy: boolean;
   syncing: boolean;
+  optimalPlan?: PathToGreenPlan | null;
   onSyncNow: () => void;
   onReload: () => void;
   onToggleDemo: () => void;
+  onIssuePassport?: () => void;
 }
 
 export function ReadinessHero({
@@ -37,9 +40,11 @@ export function ReadinessHero({
   demoMode,
   isBusy,
   syncing,
+  optimalPlan,
   onSyncNow,
   onReload,
   onToggleDemo,
+  onIssuePassport,
 }: ReadinessHeroProps) {
   const isLive = snapshot.source === 'live';
   const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
@@ -85,6 +90,11 @@ export function ReadinessHero({
             <Button onClick={onReload} isDisabled={isBusy}>
               Refresh
             </Button>
+            {onIssuePassport && (
+              <Button appearance="subtle" onClick={onIssuePassport} isDisabled={isBusy}>
+                Issue Release Passport
+              </Button>
+            )}
             <Button appearance="subtle" onClick={onToggleDemo} isDisabled={isBusy}>
               {demoMode ? 'Back to Live' : 'Demo Scenario'}
             </Button>
@@ -102,6 +112,28 @@ export function ReadinessHero({
             {readiness.verdict === 'SHIP'
               ? `Gate status: ${readiness.topReasons[0]}`
               : `Primary gate blockers: ${readiness.topReasons.slice(0, 2).join(' · ')}`}
+          </Text>
+        )}
+
+        {snapshot.changeDelta &&
+          (snapshot.changeDelta.newRiskIds.length > 0 ||
+            snapshot.changeDelta.resolvedRiskIds.length > 0) && (
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Text color="color.text.subtle">Since previous sync:</Text>
+              {snapshot.changeDelta.newRiskIds.length > 0 && (
+                <Lozenge appearance="removed">+{snapshot.changeDelta.newRiskIds.length} new risks</Lozenge>
+              )}
+              {snapshot.changeDelta.resolvedRiskIds.length > 0 && (
+                <Lozenge appearance="success">{snapshot.changeDelta.resolvedRiskIds.length} resolved</Lozenge>
+              )}
+            </Inline>
+          )}
+
+        {optimalPlan && optimalPlan.steps.length > 0 && (
+          <Text color="color.text.subtle">
+            Shortest Path to {optimalPlan.targetVerdict}: complete {optimalPlan.steps.length} item(s) to move{' '}
+            {optimalPlan.baselineVerdict} ({optimalPlan.baselineScore}) → {optimalPlan.projectedVerdict} (
+            {optimalPlan.projectedScore}/100, +{optimalPlan.totalScoreDelta} pts).
           </Text>
         )}
 

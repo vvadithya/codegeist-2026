@@ -8,6 +8,7 @@ import { SpecByline } from '../confluence/SpecByline';
 import { ReadinessGadget } from '../gadget/ReadinessGadget';
 import { IssuePanel } from '../issuePanel/IssuePanel';
 import { PortfolioPage } from '../portfolio/PortfolioPage';
+import { ReleaseReadinessMacro } from '../confluence/ReleaseReadinessMacro';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 
@@ -72,6 +73,7 @@ vi.mock('@forge/react', () => {
     Textfield: ({ id, value, onChange }: { id?: string; value?: string; onChange?: (e: unknown) => void }) => (
       <input id={id} value={value} onChange={(e) => onChange?.(e)} />
     ),
+    useConfig: () => ({ projectKey: 'MOBL', showPathToGreen: 'true' }),
     xcss: () => ({}),
   };
 });
@@ -324,5 +326,146 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     expect(screen.getByText('Mobile Checkout Architecture · Updated 2d ago')).toBeDefined();
     expect(screen.getByText('Mobile Core')).toBeDefined();
     expect(screen.getByText(/passes live spec freshness checks/)).toBeDefined();
+  });
+
+  it('renders Cross-Project Leverage in IssuePanel and Org Bottleneck Leaderboard in PortfolioPage', async () => {
+    invoke.mockResolvedValueOnce({
+      issueKey: 'LEO-9',
+      projectKey: 'LEO',
+      source: 'live',
+      readiness: { score: 88, verdict: 'SHIP', blockingCount: 0, deltaFromPrevious: 0, topReasons: [] },
+      relatedRisks: [],
+      blastRadius: {
+        rootKey: 'LEO-9',
+        rootSummary: 'Token Signing Service',
+        projectKey: 'LEO',
+        directDependents: ['MOBL-5'],
+        transitiveDependents: ['MOBL-5'],
+        shadowDependents: ['MOBL-5'],
+        affectedProjects: ['LEO', 'MOBL'],
+        affectedTeams: ['Core Platform'],
+        suggestedUnblockOwners: [{ displayName: 'Alice Chen', teamName: 'Core Platform' }],
+        impactedGoals: ['Q4 Mobile Checkout Launch'],
+        crossProjectLeverage: [
+          {
+            projectKey: 'MOBL',
+            currentScore: 23,
+            projectedScore: 60,
+            scoreDelta: 37,
+            currentVerdict: 'HOLD',
+            projectedVerdict: 'CAUTION',
+            clearedRiskCount: 2,
+          },
+        ],
+        relatedRiskIds: [],
+        maxDepth: 1,
+        impactLevel: 'high',
+      },
+      linkedPullRequests: [],
+    });
+
+    const { unmount } = render(<IssuePanel />);
+    await screen.findByText('CROSS-PROJECT LEVERAGE');
+    expect(screen.getByText(/Resolving LEO-9 unblocks MOBL \+37 pts/)).toBeDefined();
+    expect(screen.getByText(/Alice Chen \(Core Platform\)/)).toBeDefined();
+    unmount();
+
+    invoke.mockResolvedValueOnce({
+      ...mockOverview,
+      shadowDependenciesCount: 3,
+      bottlenecks: [
+        {
+          projectKey: 'LEO',
+          blockedProjects: ['MOBL', 'PLAT'],
+          explicitChains: 2,
+          shadowChains: 1,
+          topBlockerKey: 'LEO-9',
+          topBlockerLeveragePts: 37,
+        },
+      ],
+    });
+
+    render(<PortfolioPage />);
+    await screen.findByText('ORG BOTTLENECK LEADERBOARD');
+    expect(screen.getByText('3 Shadow Dependencies')).toBeDefined();
+    expect(screen.getByText(/LEO blocks MOBL, PLAT/)).toBeDefined();
+  });
+
+  it('renders ReleaseReadinessMacro with live score and Path to Green and SpecByline Semantic Drift Audit', async () => {
+    invoke.mockResolvedValueOnce({
+      projectKey: 'MOBL',
+      source: 'live',
+      readiness: {
+        score: 23,
+        verdict: 'HOLD',
+        blockingCount: 3,
+        deltaFromPrevious: -4,
+        topReasons: ['[CRITICAL] Blocked critical path LEO-9 → MOBL-5'],
+      },
+      optimalPlan: {
+        projectKey: 'MOBL',
+        baselineScore: 23,
+        baselineVerdict: 'HOLD',
+        targetVerdict: 'SHIP',
+        reachable: true,
+        projectedScore: 84,
+        projectedVerdict: 'SHIP',
+        totalScoreDelta: 61,
+        steps: [
+          {
+            intervention: { id: 'resolve_issue:LEO-9', type: 'resolve_issue', targetId: 'LEO-9', label: 'Resolve LEO-9' },
+            scoreDelta: 61,
+            projectedScore: 84,
+            projectedVerdict: 'SHIP',
+            clearedRiskIds: ['risk-1'],
+          },
+        ],
+      },
+      teams: ['Mobile Core'],
+    });
+
+    const { unmount } = render(<ReleaseReadinessMacro />);
+    await screen.findByText('MOBL Release Readiness: 23/100');
+    expect(screen.getByText(/Shortest Path to SHIP: Resolve LEO-9/)).toBeDefined();
+    expect(screen.getByText('Mobile Core')).toBeDefined();
+    unmount();
+
+    invoke.mockImplementation((key) => {
+      if (key === 'auditConfluenceSpecDrift') {
+        return Promise.resolve({
+          pageId: '4243',
+          pageTitle: 'Legacy Payment ADR',
+          versionNumber: 3,
+          audit: {
+            aiPowered: true,
+            driftLevel: 'HIGH',
+            summary: 'ADR-004 describes REST polling while MOBL-5 moved to WebSockets.',
+            mismatches: ['MOBL-5 switched to WebSockets'],
+            suggestedPatchLines: ['Updated payment contract to WebSockets'],
+          },
+        });
+      }
+      if (key === 'appendConfluenceSpecSync') {
+        return Promise.resolve({ ok: true, pageId: '4243', newVersion: 4 });
+      }
+      return Promise.resolve({
+        contentId: '4243',
+        status: 'AT_RISK',
+        source: 'live',
+        pageTitle: 'Legacy Payment ADR',
+        daysSinceUpdate: 90,
+        relatedRisks: [typedSample.risks[1]],
+        linkedEpics: [{ key: 'MOBL-5' }],
+        monitoredProjectCount: 1,
+      });
+    });
+
+    render(<SpecByline />);
+    await screen.findByText('DRIFT DETECTED');
+    fireEvent.click(screen.getByRole('button', { name: 'Audit Semantic Drift' }));
+    await screen.findByText('HIGH SEMANTIC DRIFT');
+    expect(screen.getByText(/MOBL-5 switched to WebSockets/)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Append Sync Update to Page' }));
+    await screen.findByText(/Appended spec sync update/);
   });
 });

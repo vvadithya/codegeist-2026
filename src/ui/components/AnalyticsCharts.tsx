@@ -1,5 +1,6 @@
 import {
   Box,
+  Button,
   DonutChart,
   Heading,
   HorizontalBarChart,
@@ -10,9 +11,17 @@ import {
   Text,
   xcss,
 } from '@forge/react';
+import type { ReleasePreMortemResult } from '../../functions/ai/forgeLlmClient';
 import type { DashboardSnapshot } from '../../resolvers/dashboardResolver';
 import { computeReleaseReadiness } from '../../risk/readiness';
-import type { ReadinessHistoryPoint, RiskCategory, RiskSeverity } from '../../types';
+import type {
+  LedgerVerificationResult,
+  ReadinessHistoryPoint,
+  ReleaseForecast,
+  ReleaseLedgerEntry,
+  RiskCategory,
+  RiskSeverity,
+} from '../../types';
 import {
   CATEGORY_CHART_PALETTE,
   SEVERITY_CHART_PALETTE,
@@ -43,12 +52,33 @@ const CATEGORY_LABELS: Record<RiskCategory, string> = {
   cross_team_bottleneck: 'Cross-Team Bottleneck',
 };
 
+const FORECAST_APPEARANCE: Record<ReleaseForecast['status'], 'success' | 'moved' | 'removed'> = {
+  on_track: 'success',
+  watch: 'moved',
+  at_risk: 'removed',
+};
+
 interface AnalyticsChartsProps {
   snapshot: DashboardSnapshot;
   history: ReadinessHistoryPoint[];
+  forecast?: ReleaseForecast | null;
+  ledgerEntries?: ReleaseLedgerEntry[];
+  ledgerVerification?: LedgerVerificationResult | null;
+  preMortem?: ReleasePreMortemResult | null;
+  runningPreMortem?: boolean;
+  onRunPreMortem?: () => void;
 }
 
-export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
+export function AnalyticsCharts({
+  snapshot,
+  history,
+  forecast,
+  ledgerEntries = [],
+  ledgerVerification,
+  preMortem,
+  runningPreMortem = false,
+  onRunPreMortem,
+}: AnalyticsChartsProps) {
   const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
   const crossProjectCount = new Set(
     snapshot.risks.flatMap((r) => r.affectedProjects).filter((p) => p !== snapshot.projectKey),
@@ -102,6 +132,26 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
         </Box>
       </Inline>
 
+      {forecast && (
+        <Box xcss={cardStyle}>
+          <Stack space="space.075">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Lozenge appearance={FORECAST_APPEARANCE[forecast.status]}>
+                {forecast.status === 'at_risk'
+                  ? 'FORECAST: AT RISK'
+                  : forecast.status === 'watch'
+                    ? 'FORECAST: WATCH'
+                    : 'FORECAST: ON TRACK'}
+              </Lozenge>
+              <Heading as="h3" size="small">
+                Predictive Release Weather Forecast
+              </Heading>
+            </Inline>
+            <Text>{forecast.headline}</Text>
+          </Stack>
+        </Box>
+      )}
+
       <Box xcss={cardStyle}>
         <Stack space="space.075">
           <Inline space="space.100" alignBlock="center">
@@ -117,6 +167,50 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
           ))}
         </Stack>
       </Box>
+
+      {onRunPreMortem && (
+        <Box xcss={cardStyle}>
+          <Stack space="space.150">
+            <Inline spread="space-between" space="space.100" alignBlock="center" shouldWrap>
+              <Stack space="space.025">
+                <Heading as="h3" size="small">
+                  Automated Atlassian Release Pre-Mortem
+                </Heading>
+                <Text color="color.text.subtle">
+                  Synthesizes live graph blockers, shadow dependencies, and specs into the Top 3 Sev-1 outage modes if you ship today.
+                </Text>
+              </Stack>
+              <Button appearance="primary" isDisabled={runningPreMortem} onClick={onRunPreMortem}>
+                {runningPreMortem ? 'Analyzing…' : 'Run Release Pre-Mortem'}
+              </Button>
+            </Inline>
+            {preMortem && (
+              <Stack space="space.100">
+                <Inline space="space.100" alignBlock="center" shouldWrap>
+                  <Lozenge appearance="inprogress">
+                    {preMortem.aiPowered ? 'Forge Claude AI' : 'Deterministic Pre-Mortem'}
+                  </Lozenge>
+                  <Text>{preMortem.headline}</Text>
+                </Inline>
+                {preMortem.failureModes.map((mode) => (
+                  <Box key={mode.title} xcss={cardStyle}>
+                    <Stack space="space.050">
+                      <Inline space="space.100" alignBlock="center" shouldWrap>
+                        <Lozenge appearance={mode.likelihood === 'High' ? 'removed' : 'moved'}>
+                          {mode.likelihood.toUpperCase()} LIKELIHOOD
+                        </Lozenge>
+                        <Heading as="h4" size="xsmall">{mode.title}</Heading>
+                      </Inline>
+                      <Text>{mode.impact}</Text>
+                      <Text color="color.text.subtle">Prevention: {mode.preventionAction}</Text>
+                    </Stack>
+                  </Box>
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+      )}
 
       {severityData.length > 0 ? (
         <DonutChart
@@ -163,6 +257,55 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
           <Text color="color.text.subtle">
             Run Sync now across two updates to build your Release Readiness historical trend line.
           </Text>
+        </Box>
+      )}
+
+      {(ledgerEntries.length > 0 || ledgerVerification) && (
+        <Box xcss={cardStyle}>
+          <Stack space="space.150">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Lozenge appearance={ledgerVerification?.valid !== false ? 'success' : 'removed'}>
+                {ledgerVerification?.valid !== false
+                  ? `AUDIT CHAIN VERIFIED ✓ (${ledgerVerification?.checkedCount ?? ledgerEntries.length})`
+                  : 'AUDIT CHAIN TAMPER DETECTED'}
+              </Lozenge>
+              <Heading as="h3" size="small">
+                SHA-256 Release Governance Ledger
+              </Heading>
+            </Inline>
+            {ledgerEntries.length === 0 ? (
+              <Text color="color.text.subtle">
+                No Break-Glass overrides or signed Release Passports recorded yet for {snapshot.projectKey}.
+              </Text>
+            ) : (
+              [...ledgerEntries]
+                .reverse()
+                .slice(0, 6)
+                .map((entry) => (
+                  <Box key={entry.id} xcss={cardStyle}>
+                    <Stack space="space.025">
+                      <Inline space="space.100" alignBlock="center" shouldWrap>
+                        <Lozenge
+                          appearance={
+                            entry.eventType === 'RELEASE_PASSPORT' ? 'success' : 'moved'
+                          }
+                        >
+                          {entry.eventType.replace(/_/g, ' ')}
+                        </Lozenge>
+                        <Text>
+                          {entry.verdict} ({entry.score}/100)
+                          {entry.issueKey ? ` · ${entry.issueKey}` : ''}
+                        </Text>
+                      </Inline>
+                      <Text>{entry.justification}</Text>
+                      <Text color="color.text.subtle">
+                        SHA-256: {entry.entryHash.slice(0, 16)}… · Prev: {entry.prevHash.slice(0, 12)}
+                      </Text>
+                    </Stack>
+                  </Box>
+                ))
+            )}
+          </Stack>
         </Box>
       )}
     </Stack>

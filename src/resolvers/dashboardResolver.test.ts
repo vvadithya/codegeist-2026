@@ -595,3 +595,104 @@ it('checks live Confluence REST page metadata & Teamwork Graph context when Conf
   expect(staleRes.daysSinceUpdate).toBeGreaterThanOrEqual(45);
   expect(staleRes.relatedRisks[0].category).toBe('stale_spec');
 });
+
+it('simulates Path to Green, promotes Shadow Dependencies to Jira links, and computes cross-project issue leverage', async () => {
+  const simRes = (await handler(
+    {
+      call: { functionKey: 'simulatePathToGreen', payload: { demoMode: true } },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { optimalPlan: { steps: Array<{ intervention: { id: string } }>; projectedScore: number; baselineScore: number }; candidates: Array<{ id: string }> };
+
+  expect(simRes.candidates.length).toBeGreaterThan(0);
+  expect(simRes.optimalPlan.steps.length).toBeGreaterThan(0);
+  expect(simRes.optimalPlan.projectedScore).toBeGreaterThan(simRes.optimalPlan.baselineScore);
+
+  const customSim = (await handler(
+    {
+      call: {
+        functionKey: 'simulatePathToGreen',
+        payload: { demoMode: true, interventions: [simRes.candidates[0]] },
+      },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { simulation: { scoreDelta: number; appliedInterventions: unknown[] } | null };
+
+  expect(customSim.simulation).not.toBeNull();
+  expect(customSim.simulation?.appliedInterventions).toHaveLength(1);
+
+  userJiraMock.mockImplementation(async (url: string) => {
+    if (url.includes('/issueLinkType')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ issueLinkTypes: [{ name: 'Blocks', outward: 'blocks', inward: 'is blocked by' }] }),
+      };
+    }
+    if (url.includes('/issueLink')) {
+      return { ok: true, status: 201, json: async () => ({}) };
+    }
+    return { ok: false, status: 404, text: async () => 'Not Found' };
+  });
+
+  const promoteRes = (await handler(
+    {
+      call: {
+        functionKey: 'promoteShadowDependency',
+        payload: { sourceKey: 'MOBL-5', targetKey: 'LEO-9', relationship: 'blocks' },
+      },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { ok: boolean; linkType: string; sourceKey: string; targetKey: string };
+
+  expect(promoteRes.ok).toBe(true);
+  expect(promoteRes.linkType).toBe('Blocks');
+
+  const passportRes = (await handler(
+    {
+      call: {
+        functionKey: 'recordReleasePassport',
+        payload: { projectKey: 'PLATFORM', fixVersion: 'v2.4', justification: 'Ready for Go/No-Go' },
+      },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { entry: { eventType: string; entryHash: string }; verification: { valid: boolean; checkedCount: number } };
+
+  expect(passportRes.entry.eventType).toBe('RELEASE_PASSPORT');
+  expect(passportRes.entry.entryHash).toHaveLength(64);
+  expect(passportRes.verification.valid).toBe(true);
+  expect(passportRes.verification.checkedCount).toBe(1);
+
+  const preMortemRes = (await handler(
+    {
+      call: { functionKey: 'runReleasePreMortem', payload: { demoMode: true } },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { headline: string; failureModes: Array<{ title: string }> };
+  expect(preMortemRes.failureModes.length).toBeGreaterThan(0);
+
+  const macroRes = (await handler(
+    {
+      call: { functionKey: 'getMacroReadiness', payload: { projectKey: 'PLATFORM' } },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { projectKey: string; readiness: { score: number; verdict: string } };
+  expect(macroRes.projectKey).toBe('PLATFORM');
+  expect(['SHIP', 'CAUTION', 'HOLD']).toContain(macroRes.readiness.verdict);
+
+  const topoRes = (await handler(
+    {
+      call: { functionKey: 'getTopologyData', payload: { demoMode: true } },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { projects: unknown[]; edges: unknown[] };
+  expect(topoRes.projects.length).toBeGreaterThan(0);
+  expect(topoRes.edges.length).toBeGreaterThan(0);
+});

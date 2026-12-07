@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { makeInvoke } from '@forge/bridge';
+import type { ReleasePreMortemResult } from '../../functions/ai/forgeLlmClient';
 import type {
   DashboardExtras,
   DashboardFunctions,
   DashboardSnapshot,
+  SimulatePathToGreenResponse,
 } from '../../resolvers/dashboardResolver';
-import type { RuleConfig } from '../../types';
+import type { GatePolicy, RuleConfig, SimulationIntervention } from '../../types';
 
 const invoke = makeInvoke<DashboardFunctions>();
 
@@ -24,6 +26,10 @@ export function useRiskSnapshot() {
   const [syncing, setSyncing] = useState(false);
   const [remediating, setRemediating] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [simulating, setSimulating] = useState(false);
+  const [simulationResult, setSimulationResult] = useState<SimulatePathToGreenResponse | null>(null);
+  const [runningPreMortem, setRunningPreMortem] = useState(false);
+  const [preMortem, setPreMortem] = useState<ReleasePreMortemResult | null>(null);
   const [demoMode, setDemoMode] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -71,6 +77,8 @@ export function useRiskSnapshot() {
     setActionError(null);
     setActionSuccess(null);
     setExtras(null);
+    setSimulationResult(null);
+    setPreMortem(null);
     setDemoMode((prev) => !prev);
   }
 
@@ -170,6 +178,7 @@ export function useRiskSnapshot() {
     ruleConfigs: RuleConfig[];
     spaceKeys: string[];
     repository?: string;
+    gatePolicy?: GatePolicy;
   }) {
     setSavingSettings(true);
     setActionError(null);
@@ -193,6 +202,111 @@ export function useRiskSnapshot() {
     }
   }
 
+  async function simulatePathToGreen(
+    projectKey: string,
+    interventions: SimulationIntervention[],
+  ) {
+    setSimulating(true);
+    setActionError(null);
+    try {
+      const result = await invoke('simulatePathToGreen', {
+        projectKey,
+        interventions,
+        demoMode,
+      });
+      setSimulationResult(result);
+      return result;
+    } catch (error) {
+      console.error('Could not simulate path to green', error);
+      setActionError('Couldn’t run Path-to-Green simulation right now.');
+      return null;
+    } finally {
+      setSimulating(false);
+    }
+  }
+
+  async function promoteShadowDependency(
+    sourceKey: string,
+    targetKey: string,
+    relationship = 'blocks',
+  ) {
+    setRemediating(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const result = await invoke('promoteShadowDependency', {
+        sourceKey,
+        targetKey,
+        relationship,
+      });
+      setActionSuccess(
+        `Promoted Shadow Dependency to Jira link (${result.linkType}): ${result.sourceKey} → ${result.targetKey}.`,
+      );
+      return result;
+    } catch (error) {
+      console.error('Could not promote shadow dependency', error);
+      setActionError('Couldn’t create the Jira issue link. Check permissions and try again.');
+      throw error;
+    } finally {
+      setRemediating(false);
+    }
+  }
+
+  async function runPreMortem(projectKey: string) {
+    setRunningPreMortem(true);
+    setActionError(null);
+    try {
+      const result = await invoke('runReleasePreMortem', { projectKey, demoMode });
+      setPreMortem(result);
+      return result;
+    } catch (error) {
+      console.error('Could not run Release Pre-Mortem', error);
+      setActionError('Couldn’t generate Release Pre-Mortem right now.');
+      return null;
+    } finally {
+      setRunningPreMortem(false);
+    }
+  }
+
+  async function draftRunbookInConfluence(projectKey: string) {
+    setRemediating(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const result = await invoke('publishConfluenceRunbook', { projectKey });
+      setActionSuccess(
+        `Published Confluence Runbook "${result.title}" (${result.aiPowered ? 'Forge Claude' : 'Template'}).`,
+      );
+      return result;
+    } catch (error) {
+      console.error('Could not publish Confluence runbook', error);
+      setActionError('Couldn’t publish Confluence runbook. Check Confluence edit permissions.');
+      return null;
+    } finally {
+      setRemediating(false);
+    }
+  }
+
+  async function issueReleasePassport(projectKey: string) {
+    setRemediating(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const result = await invoke('publishConfluencePassport', { projectKey });
+      setActionSuccess(
+        `Issued Release Passport "${result.title}" · SHA-256: ${result.ledgerEntry.entryHash.slice(0, 12)}…`,
+      );
+      await loadExtras(projectKey);
+      return result;
+    } catch (error) {
+      console.error('Could not issue Confluence Release Passport', error);
+      setActionError('Couldn’t publish Release Passport to Confluence. Check Confluence permissions.');
+      return null;
+    } finally {
+      setRemediating(false);
+    }
+  }
+
   return {
     state,
     extras,
@@ -202,6 +316,15 @@ export function useRiskSnapshot() {
     toggleDemoMode,
     syncNow,
     syncing,
+    simulating,
+    simulationResult,
+    simulatePathToGreen,
+    promoteShadowDependency,
+    runningPreMortem,
+    preMortem,
+    runPreMortem,
+    draftRunbookInConfluence,
+    issueReleasePassport,
     pending,
     remediating,
     savingSettings,

@@ -48,6 +48,15 @@ export function Dashboard() {
     toggleDemoMode,
     syncNow,
     syncing,
+    simulating,
+    simulationResult,
+    simulatePathToGreen,
+    promoteShadowDependency,
+    runningPreMortem,
+    preMortem,
+    runPreMortem,
+    draftRunbookInConfluence,
+    issueReleasePassport,
     pending,
     remediating,
     savingSettings,
@@ -107,9 +116,11 @@ export function Dashboard() {
         demoMode={demoMode}
         isBusy={isBusy}
         syncing={syncing}
+        optimalPlan={extras?.optimalPlan}
         onSyncNow={syncNow}
         onReload={reload}
         onToggleDemo={toggleDemoMode}
+        onIssuePassport={() => void issueReleasePassport(snapshot.projectKey)}
       />
 
       <Inline space="space.100" shouldWrap>
@@ -175,6 +186,7 @@ export function Dashboard() {
               onDismiss={(id) => actOnRisk(id, 'dismissRisk')}
               onAcknowledge={(id) => actOnRisk(id, 'acknowledgeRisk')}
               onOpenRemediation={(risk, mode) => setRemediationTarget({ risk, mode })}
+              onDraftRunbook={(risk) => void draftRunbookInConfluence(risk.projectKey || snapshot.projectKey)}
               onPreviewDemo={!demoMode ? toggleDemoMode : undefined}
               isAcknowledging={(id) => pending[id] === 'acknowledgeRisk'}
             />
@@ -185,11 +197,31 @@ export function Dashboard() {
           <AnalyticsCharts
             snapshot={snapshot}
             history={extras?.history ?? []}
+            forecast={extras?.forecast}
+            ledgerEntries={extras?.ledgerEntries ?? []}
+            ledgerVerification={extras?.ledgerVerification}
+            preMortem={preMortem}
+            runningPreMortem={runningPreMortem}
+            onRunPreMortem={() => void runPreMortem(snapshot.projectKey)}
           />
         </TabPanel>
 
         <TabPanel>
-          <BlastRadiusTab targets={extras?.blastTargets ?? []} />
+          <BlastRadiusTab
+            targets={extras?.blastTargets ?? []}
+            candidates={extras?.candidates ?? []}
+            optimalPlan={extras?.optimalPlan}
+            simulationResult={simulationResult}
+            simulating={simulating}
+            shadowEdges={extras?.shadowEdges ?? []}
+            remediating={remediating}
+            onSimulate={(interventions) =>
+              void simulatePathToGreen(snapshot.projectKey, interventions)
+            }
+            onPromoteShadow={(sourceKey, targetKey, relationship) =>
+              void promoteShadowDependency(sourceKey, targetKey, relationship)
+            }
+          />
         </TabPanel>
 
         <TabPanel>
@@ -197,6 +229,7 @@ export function Dashboard() {
             projectKey={snapshot.projectKey}
             ruleConfigs={extras?.ruleConfigs ?? []}
             mapping={extras?.mapping ?? null}
+            gatePolicy={extras?.gatePolicy}
             saving={savingSettings}
             onSave={(payload) =>
               void saveSettings({ projectKey: snapshot.projectKey, ...payload })

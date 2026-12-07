@@ -18,6 +18,7 @@ import {
   Text,
   xcss,
 } from '@forge/react';
+import type { SemanticSpecDriftResult } from '../../functions/ai/forgeLlmClient';
 import type {
   ConfluencePageRiskContext,
   DashboardFunctions,
@@ -48,6 +49,10 @@ export function SpecByline() {
   const [ctx, setCtx] = useState<ConfluencePageRiskContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [auditing, setAuditing] = useState(false);
+  const [syncingPatch, setSyncingPatch] = useState(false);
+  const [driftAudit, setDriftAudit] = useState<SemanticSpecDriftResult | null>(null);
+  const [syncBanner, setSyncBanner] = useState<string | null>(null);
 
   const loadByline = useCallback(async () => {
     setLoading(true);
@@ -62,6 +67,46 @@ export function SpecByline() {
       setLoading(false);
     }
   }, []);
+
+  async function handleAuditDrift() {
+    if (!ctx?.contentId) return;
+    setAuditing(true);
+    setError(null);
+    setSyncBanner(null);
+    try {
+      const primaryEpicProject = ctx.linkedEpics[0]?.key?.split('-')[0];
+      const res = await invoke('auditConfluenceSpecDrift', {
+        contentId: ctx.contentId,
+        projectKey: primaryEpicProject,
+      });
+      setDriftAudit(res.audit);
+    } catch (err) {
+      console.error('Semantic drift audit failed', err);
+      setError('Couldn’t run semantic drift audit right now.');
+    } finally {
+      setAuditing(false);
+    }
+  }
+
+  async function handleAppendPatch() {
+    if (!ctx?.contentId || !driftAudit) return;
+    setSyncingPatch(true);
+    setError(null);
+    try {
+      const res = await invoke('appendConfluenceSpecSync', {
+        contentId: ctx.contentId,
+        summary: driftAudit.summary,
+        patchLines: driftAudit.suggestedPatchLines,
+      });
+      setSyncBanner(`Appended spec sync update (Confluence page version v${res.newVersion}).`);
+      void loadByline();
+    } catch (err) {
+      console.error('Failed to append spec sync update', err);
+      setError('Couldn’t update Confluence page. Check edit permissions and try again.');
+    } finally {
+      setSyncingPatch(false);
+    }
+  }
 
   useEffect(() => {
     void loadByline();
@@ -98,10 +143,49 @@ export function SpecByline() {
             <Lozenge appearance="inprogress">Teamwork Graph: Connected</Lozenge>
           )}
         </Inline>
-        <Button appearance="subtle" onClick={() => void loadByline()}>
-          Refresh
-        </Button>
+        <Inline space="space.100">
+          {ctx.contentId && (
+            <Button appearance="primary" isDisabled={auditing || syncingPatch} onClick={() => void handleAuditDrift()}>
+              {auditing ? 'Auditing Drift…' : 'Audit Semantic Drift'}
+            </Button>
+          )}
+          <Button appearance="subtle" onClick={() => void loadByline()}>
+            Refresh
+          </Button>
+        </Inline>
       </Inline>
+
+      {syncBanner && (
+        <SectionMessage appearance="success">
+          <Text>{syncBanner}</Text>
+        </SectionMessage>
+      )}
+
+      {driftAudit && (
+        <Box xcss={cardStyle}>
+          <Stack space="space.100">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Lozenge appearance={driftAudit.driftLevel === 'HIGH' ? 'removed' : driftAudit.driftLevel === 'MEDIUM' ? 'moved' : 'success'}>
+                {driftAudit.driftLevel} SEMANTIC DRIFT
+              </Lozenge>
+              <Lozenge appearance="inprogress">
+                {driftAudit.aiPowered ? 'Forge Claude AI' : 'Deterministic Diff'}
+              </Lozenge>
+            </Inline>
+            <Text>{driftAudit.summary}</Text>
+            {driftAudit.mismatches.map((m) => (
+              <Text key={m} color="color.text.subtle">• {m}</Text>
+            ))}
+            <Button
+              appearance="subtle"
+              isDisabled={syncingPatch}
+              onClick={() => void handleAppendPatch()}
+            >
+              {syncingPatch ? 'Updating Page…' : 'Append Sync Update to Page'}
+            </Button>
+          </Stack>
+        </Box>
+      )}
 
       {(ctx.pageTitle || ctx.daysSinceUpdate !== undefined) && (
         <Text color="color.text.subtle">

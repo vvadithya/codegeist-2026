@@ -1,0 +1,533 @@
+import { invoke, view } from '@forge/bridge';
+import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+
+interface TopologyProjectNode {
+  projectKey: string;
+  score: number;
+  verdict: 'SHIP' | 'CAUTION' | 'HOLD';
+  blockingCount: number;
+  teams: string[];
+  goals: string[];
+  topBlocker?: string;
+}
+
+interface TopologyEdgeItem {
+  id: string;
+  sourceIssue: string;
+  targetIssue: string;
+  sourceProject: string;
+  targetProject: string;
+  relationship: string;
+  origin: 'explicit' | 'shadow';
+  evidenceExcerpt?: string;
+}
+
+interface PathStep {
+  intervention: { id: string; type: string; targetId: string; label: string };
+  scoreDelta: number;
+  projectedScore: number;
+  projectedVerdict: 'SHIP' | 'CAUTION' | 'HOLD';
+  clearedRiskIds: string[];
+}
+
+interface PathPlan {
+  projectKey: string;
+  baselineScore: number;
+  baselineVerdict: 'SHIP' | 'CAUTION' | 'HOLD';
+  projectedScore: number;
+  projectedVerdict: 'SHIP' | 'CAUTION' | 'HOLD';
+  totalScoreDelta: number;
+  steps: PathStep[];
+}
+
+interface TopologyData {
+  source: 'live' | 'sample';
+  projects: TopologyProjectNode[];
+  edges: TopologyEdgeItem[];
+  bottlenecks: Array<{
+    projectKey: string;
+    blockedProjects: string[];
+    explicitChains: number;
+    shadowChains: number;
+    topBlockerKey?: string;
+    topBlockerLeveragePts?: number;
+  }>;
+  optimalPlansByProject: Record<string, PathPlan>;
+}
+
+const VERDICT_COLOR: Record<'SHIP' | 'CAUTION' | 'HOLD', string> = {
+  HOLD: '#E2483D',
+  CAUTION: '#E2A100',
+  SHIP: '#22A06B',
+};
+
+function App() {
+  const [data, setData] = useState<TopologyData | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<string>('');
+  const [simulatedClearedProjects, setSimulatedClearedProjects] = useState<Set<string>>(new Set());
+  const [banner, setBanner] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const loadData = useCallback(async (useDemo: boolean) => {
+    setLoading(true);
+    try {
+      const res = (await invoke('getTopologyData', { demoMode: useDemo })) as TopologyData;
+      setData(res);
+      if (res.projects.length > 0) {
+        setSelectedProject((prev) =>
+          res.projects.some((p) => p.projectKey === prev) ? prev : res.projects[0].projectKey,
+        );
+      }
+    } catch (err) {
+      setBanner(`Failed to load topology data: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  async function handleSyncAll() {
+    setSyncingAll(true);
+    setBanner(null);
+    try {
+      const res = (await invoke('syncAllProjects', {})) as {
+        syncedProjects: string[];
+        failedProjects: Array<{ projectKey: string; error: string }>;
+        overview?: { discoveredUnsyncedProjects?: string[] };
+      };
+      const remaining = res.overview?.discoveredUnsyncedProjects?.length ?? 0;
+      const syncedList = res.syncedProjects.join(', ') || 'none';
+      const failedSuffix =
+        res.failedProjects.length > 0
+          ? ` Failed: ${res.failedProjects.map((f) => f.projectKey).join(', ')}.`
+          : '';
+      const remainingSuffix =
+        remaining > 0 ? ` ${remaining} unsynced projects remaining — click Sync All again for the next batch.` : '';
+      setBanner(
+        `Synced ${res.syncedProjects.length} projects (${syncedList}).${failedSuffix}${remainingSuffix}`,
+      );
+      setDemoMode(false);
+      await loadData(false);
+    } catch (err) {
+      setBanner(`Couldn't sync all projects: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSyncingAll(false);
+    }
+  }
+
+  useEffect(() => {
+    void view.theme.enable().catch(() => undefined);
+    void loadData(demoMode);
+  }, [demoMode, loadData]);
+
+  const positions = useMemo(() => {
+    const map = new Map<string, { x: number; y: number }>();
+    const list = data?.projects || [];
+    const cx = 360;
+    const cy = 220;
+    const rx = 230;
+    const ry = 145;
+    list.forEach((node, idx) => {
+      if (list.length === 1) {
+        map.set(node.projectKey, { x: cx, y: cy });
+        return;
+      }
+      const angle = (Math.PI * 2 * idx) / list.length - Math.PI / 2;
+      map.set(node.projectKey, {
+        x: Math.round(cx + rx * Math.cos(angle)),
+        y: Math.round(cy + ry * Math.sin(angle)),
+      });
+    });
+    return map;
+  }, [data]);
+
+  async function handlePromoteShadow(edge: TopologyEdgeItem) {
+    setBusy(true);
+    try {
+      const res = (await invoke('promoteShadowDependency', {
+        sourceKey: edge.sourceIssue,
+        targetKey: edge.targetIssue,
+        relationship: edge.relationship,
+      })) as { linkType: string; sourceKey: string; targetKey: string };
+      setBanner(
+        `Promoted Shadow Dependency to real Jira link (${res.linkType}): ${res.sourceKey} → ${res.targetKey}`,
+      );
+    } catch (err) {
+      setBanner(
+        `Couldn't promote shadow link: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleSimulateFix(projectKey: string) {
+    setSimulatedClearedProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectKey)) next.delete(projectKey);
+      else next.add(projectKey);
+      return next;
+    });
+  }
+
+  if (loading && !data) {
+    return <div className="rr-shell">Loading Cross-Project Dependency Topology Map…</div>;
+  }
+
+  const activeNode = data?.projects.find((p) => p.projectKey === selectedProject) || data?.projects[0];
+  const activePlan = activeNode ? data?.optimalPlansByProject[activeNode.projectKey] : undefined;
+  const connectedEdges = (data?.edges || []).filter(
+    (e) => e.sourceProject === activeNode?.projectKey || e.targetProject === activeNode?.projectKey,
+  );
+  const projectList = data?.projects || [];
+  const avgScore =
+    projectList.length > 0
+      ? Math.round(projectList.reduce((acc, p) => acc + p.score, 0) / projectList.length)
+      : 0;
+  const holdCount = projectList.filter((p) => p.verdict === 'HOLD').length;
+  const cautionCount = projectList.filter((p) => p.verdict === 'CAUTION').length;
+  const shipCount = projectList.filter((p) => p.verdict === 'SHIP').length;
+  const shadowCount = (data?.edges || []).filter((e) => e.origin === 'shadow').length;
+  const bottlenecks = data?.bottlenecks || [];
+
+  return (
+    <div className="rr-shell">
+      <div className="rr-header">
+        <div>
+          <h1 className="rr-title">Cross-Project Risk Radar — Portfolio &amp; Interactive Topology</h1>
+          <p className="rr-subtitle">
+            100% Runs on Atlassian (zero external egress) · Source: {data?.source === 'live' ? 'Live Jira + Teamwork Graph' : 'Interactive Incident Scenario'}
+          </p>
+        </div>
+        <div className="rr-actions">
+          <button
+            className="rr-btn rr-btn-primary"
+            onClick={() => void handleSyncAll()}
+            disabled={syncingAll || loading}
+          >
+            {syncingAll ? 'Syncing All…' : 'Sync All Projects'}
+          </button>
+          <button
+            className="rr-btn"
+            onClick={() => {
+              setSimulatedClearedProjects(new Set());
+              setDemoMode((prev) => !prev);
+            }}
+            disabled={syncingAll}
+          >
+            {demoMode ? 'Back to Live Graph' : 'Load Interactive Incident Scenario'}
+          </button>
+          <button
+            className="rr-btn"
+            onClick={() => void loadData(demoMode)}
+            disabled={loading || syncingAll}
+          >
+            Refresh Map
+          </button>
+        </div>
+      </div>
+
+      <div className="rr-kpis">
+        <div className="rr-kpi-card">
+          <p className="rr-kpi-label">Org Avg Readiness</p>
+          <p className="rr-kpi-value">{avgScore}/100</p>
+        </div>
+        <div className="rr-kpi-card">
+          <p className="rr-kpi-label">Gate Verdicts ({projectList.length} projects)</p>
+          <p className="rr-kpi-value">
+            <span style={{ color: '#E2483D' }}>{holdCount} HOLD</span> ·{' '}
+            <span style={{ color: '#E2A100' }}>{cautionCount} CAUTION</span> ·{' '}
+            <span style={{ color: '#22A06B' }}>{shipCount} SHIP</span>
+          </p>
+        </div>
+        <div className="rr-kpi-card">
+          <p className="rr-kpi-label">Shadow Dependencies</p>
+          <p className="rr-kpi-value" style={{ color: '#6E5DC6' }}>
+            {shadowCount} unlinked
+          </p>
+        </div>
+        <div className="rr-kpi-card">
+          <p className="rr-kpi-label">Cross-Project Bottlenecks</p>
+          <p className="rr-kpi-value">{bottlenecks.length} detected</p>
+        </div>
+      </div>
+
+      {banner && <div className="rr-banner">{banner}</div>}
+
+      <div className="rr-grid">
+        <div className="rr-canvas-card">
+          <div className="rr-legend">
+            <span><span className="rr-dot" style={{ background: '#E2483D' }} />HOLD (&lt;50)</span>
+            <span><span className="rr-dot" style={{ background: '#E2A100' }} />CAUTION (50–79)</span>
+            <span><span className="rr-dot" style={{ background: '#22A06B' }} />SHIP (80+ / Simulated Green)</span>
+            <span><span className="rr-dot" style={{ background: '#6E5DC6' }} />Dashed = Shadow Dependency</span>
+          </div>
+
+          <svg viewBox="0 0 720 440" width="100%" height="440" role="img" aria-label="Cross-project dependency graph">
+            <defs>
+              <marker id="arrow-red" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="#E2483D" />
+              </marker>
+              <marker id="arrow-purple" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="#6E5DC6" />
+              </marker>
+              <marker id="arrow-green" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="#22A06B" />
+              </marker>
+            </defs>
+
+            {(data?.edges || []).map((edge, idx) => {
+              const from = positions.get(edge.sourceProject);
+              const to = positions.get(edge.targetProject);
+              if (!from || !to || edge.sourceProject === edge.targetProject) return null;
+
+              const isSimulatedGreen =
+                simulatedClearedProjects.has(edge.sourceProject) ||
+                simulatedClearedProjects.has(edge.targetProject);
+              const stroke = isSimulatedGreen
+                ? '#22A06B'
+                : edge.origin === 'shadow'
+                  ? '#6E5DC6'
+                  : '#E2483D';
+              const marker = isSimulatedGreen
+                ? 'url(#arrow-green)'
+                : edge.origin === 'shadow'
+                  ? 'url(#arrow-purple)'
+                  : 'url(#arrow-red)';
+              const mx = (from.x + to.x) / 2 + ((idx % 2 === 0 ? 1 : -1) * 28);
+              const my = (from.y + to.y) / 2 - 24;
+
+              return (
+                <g key={edge.id}>
+                  <path
+                    d={`M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={activeNode && (edge.sourceProject === activeNode.projectKey || edge.targetProject === activeNode.projectKey) ? 3 : 2}
+                    strokeDasharray={edge.origin === 'shadow' && !isSimulatedGreen ? '6 4' : undefined}
+                    markerEnd={marker}
+                    opacity={0.9}
+                  />
+                  <text
+                    x={mx}
+                    y={my}
+                    fontSize="10"
+                    fill={stroke}
+                    textAnchor="middle"
+                    fontWeight="600"
+                  >
+                    {edge.sourceIssue} → {edge.targetIssue}
+                  </text>
+                </g>
+              );
+            })}
+
+            {(data?.projects || []).map((node) => {
+              const pos = positions.get(node.projectKey);
+              if (!pos) return null;
+              const isSim = simulatedClearedProjects.has(node.projectKey);
+              const plan = data?.optimalPlansByProject[node.projectKey];
+              const displayVerdict = isSim && plan ? plan.projectedVerdict : node.verdict;
+              const displayScore = isSim && plan ? plan.projectedScore : node.score;
+              const ringColor = VERDICT_COLOR[displayVerdict];
+              const isSelected = activeNode?.projectKey === node.projectKey;
+
+              return (
+                <g
+                  key={node.projectKey}
+                  className="rr-node"
+                  onClick={() => setSelectedProject(node.projectKey)}
+                >
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={isSelected ? 48 : 42}
+                    fill="var(--rr-card)"
+                    stroke={ringColor}
+                    strokeWidth={isSelected ? 6 : 4}
+                  />
+                  <text x={pos.x} y={pos.y - 4} textAnchor="middle" fontSize="14" fontWeight="700" fill="var(--rr-text)">
+                    {node.projectKey}
+                  </text>
+                  <text x={pos.x} y={pos.y + 14} textAnchor="middle" fontSize="11" fontWeight="600" fill={ringColor}>
+                    {displayVerdict} · {displayScore}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        <div className="rr-drawer-card">
+          {activeNode ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <span className={`rr-pill rr-pill-${(simulatedClearedProjects.has(activeNode.projectKey) && activePlan ? activePlan.projectedVerdict : activeNode.verdict).toLowerCase()}`}>
+                  {simulatedClearedProjects.has(activeNode.projectKey) && activePlan
+                    ? `${activePlan.projectedVerdict} ${activePlan.projectedScore}/100`
+                    : `${activeNode.verdict} ${activeNode.score}/100`}
+                </span>
+                <h2 style={{ margin: 0, fontSize: '17px' }}>{activeNode.projectKey}</h2>
+              </div>
+
+              {activeNode.topBlocker && (
+                <p className="rr-subtitle">{activeNode.topBlocker}</p>
+              )}
+              {activeNode.teams.length > 0 && (
+                <p className="rr-subtitle">Teams: {activeNode.teams.join(', ')}</p>
+              )}
+              {activeNode.goals.length > 0 && (
+                <p className="rr-subtitle">Atlassian Goals: {activeNode.goals.join(', ')}</p>
+              )}
+
+              {activePlan && activePlan.steps.length > 0 && (
+                <div className="rr-edge-row">
+                  <strong>
+                    Shortest Path to {activePlan.projectedVerdict} (+{activePlan.totalScoreDelta} pts)
+                  </strong>
+                  {activePlan.steps.map((s, idx) => (
+                    <span key={s.intervention.id} style={{ fontSize: '12px' }}>
+                      {idx + 1}. {s.intervention.label} (+{s.scoreDelta} pts)
+                    </span>
+                  ))}
+                  <button
+                    className={`rr-btn ${simulatedClearedProjects.has(activeNode.projectKey) ? 'rr-btn-success' : 'rr-btn-primary'}`}
+                    onClick={() => toggleSimulateFix(activeNode.projectKey)}
+                  >
+                    {simulatedClearedProjects.has(activeNode.projectKey)
+                      ? 'Simulated Green ✓ (Click to Reset)'
+                      : 'Simulate Path to Green on Map'}
+                  </button>
+                </div>
+              )}
+
+              <h3 style={{ fontSize: '14px', marginTop: '14px', marginBottom: '4px' }}>
+                Cross-Project Edges ({connectedEdges.length})
+              </h3>
+              {connectedEdges.length === 0 ? (
+                <p className="rr-subtitle">No cross-project dependency edges touching {activeNode.projectKey}.</p>
+              ) : (
+                connectedEdges.slice(0, 6).map((edge) => (
+                  <div key={edge.id} className="rr-edge-row">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: '12px' }}>
+                        {edge.sourceIssue} → {edge.targetIssue}
+                      </strong>
+                      {edge.origin === 'shadow' && (
+                        <span className="rr-pill rr-pill-shadow">SHADOW</span>
+                      )}
+                    </div>
+                    {edge.evidenceExcerpt && (
+                      <span style={{ fontSize: '12px', color: 'var(--rr-subtle)' }}>
+                        {edge.evidenceExcerpt}
+                      </span>
+                    )}
+                    {edge.origin === 'shadow' && (
+                      <button
+                        className="rr-btn"
+                        disabled={busy}
+                        onClick={() => void handlePromoteShadow(edge)}
+                      >
+                        Promote to Jira Link
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </>
+          ) : (
+            <p className="rr-subtitle">Click a project node on the map to inspect blast radius.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="rr-lower-grid">
+        <div className="rr-section-card">
+          <h2 style={{ margin: '0 0 8px', fontSize: '16px' }}>Org-Wide Bottleneck Leaderboard</h2>
+          {bottlenecks.length === 0 ? (
+            <p className="rr-subtitle">No cross-project bottleneck hubs detected across monitored projects.</p>
+          ) : (
+            bottlenecks.map((item) => (
+              <div key={item.projectKey} className="rr-edge-row">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>{item.projectKey}</strong>
+                  <span className="rr-pill rr-pill-hold">
+                    Blocks {item.blockedProjects.length} project{item.blockedProjects.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <span className="rr-subtitle">
+                  Downstream: {item.blockedProjects.join(', ') || 'None'} · {item.explicitChains} explicit,{' '}
+                  {item.shadowChains} shadow
+                </span>
+                {item.topBlockerKey && (
+                  <span style={{ fontSize: '12px' }}>
+                    Top lever: <strong>{item.topBlockerKey}</strong>
+                    {typeof item.topBlockerLeveragePts === 'number'
+                      ? ` (+${item.topBlockerLeveragePts} portfolio pts)`
+                      : ''}
+                  </span>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="rr-section-card">
+          <h2 style={{ margin: '0 0 8px', fontSize: '16px' }}>Portfolio Release Risk Matrix</h2>
+          <table className="rr-table">
+            <thead>
+              <tr>
+                <th>Project</th>
+                <th>Verdict</th>
+                <th>Readiness</th>
+                <th>Blocking</th>
+                <th>Teams</th>
+                <th>Top Signal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {projectList.map((proj) => {
+                const isSim = simulatedClearedProjects.has(proj.projectKey);
+                const plan = data?.optimalPlansByProject[proj.projectKey];
+                const v = isSim && plan ? plan.projectedVerdict : proj.verdict;
+                const s = isSim && plan ? plan.projectedScore : proj.score;
+                return (
+                  <tr
+                    key={proj.projectKey}
+                    className={activeNode?.projectKey === proj.projectKey ? 'rr-row-selected' : undefined}
+                    onClick={() => setSelectedProject(proj.projectKey)}
+                  >
+                    <td>
+                      <strong>{proj.projectKey}</strong>
+                    </td>
+                    <td>
+                      <span className={`rr-pill rr-pill-${v.toLowerCase()}`}>{v}</span>
+                    </td>
+                    <td>{s}/100</td>
+                    <td>{proj.blockingCount}</td>
+                    <td>{proj.teams.length > 0 ? proj.teams.join(', ') : '—'}</td>
+                    <td style={{ maxWidth: '280px', color: 'var(--rr-subtle)' }}>
+                      {proj.topBlocker || 'No active gate blockers'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}

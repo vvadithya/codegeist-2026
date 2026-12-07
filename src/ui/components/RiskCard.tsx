@@ -17,6 +17,7 @@ interface RiskCardProps {
   onDismiss: () => void;
   onAcknowledge: () => void;
   onOpenRemediation?: (risk: Risk, mode: Exclude<RemediationMode, null>) => void;
+  onDraftRunbook?: (risk: Risk) => void;
   isAcknowledging: boolean;
 }
 
@@ -25,6 +26,7 @@ export const RiskCard = memo(function RiskCard({
   onDismiss,
   onAcknowledge,
   onOpenRemediation,
+  onDraftRunbook,
   isAcknowledging,
 }: RiskCardProps) {
   const [expanded, setExpanded] = useState(false);
@@ -61,6 +63,11 @@ export const RiskCard = memo(function RiskCard({
           {onOpenRemediation && risk.affectedEpics.length > 0 && (
             <Button appearance="subtle" onClick={() => onOpenRemediation(risk, 'comment')}>
               Post Alert
+            </Button>
+          )}
+          {onDraftRunbook && risk.category === 'missing_runbook' && (
+            <Button appearance="subtle" onClick={() => onDraftRunbook(risk)}>
+              Draft Runbook in Confluence
             </Button>
           )}
           {risk.status === 'open' && (

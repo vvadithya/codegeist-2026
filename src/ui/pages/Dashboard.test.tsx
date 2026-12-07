@@ -326,3 +326,188 @@ it('renders Readiness Hero, charts, Blast Radius, remediation modals, search, De
   fireEvent.click(screen.getByRole('button', { name: 'Save & Recompute' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('saveProjectSettings', expect.objectContaining({ projectKey: 'PLATFORM', recompute: true })));
 });
+
+it('renders change delta, forecast, interactive Path-to-Green simulator, and 1-click Shadow Dependency promotion', async () => {
+  const deltaSnapshot = {
+    ...snapshot,
+    source: 'live',
+    changeDelta: {
+      newRiskIds: ['risk-001'],
+      resolvedRiskIds: ['risk-old'],
+      scoreDelta: -4,
+      previousComputedAt: '2026-12-06T00:00:00Z',
+    },
+  };
+
+  invoke.mockImplementation((key) => {
+    if (key === 'getDashboardExtras') {
+      return Promise.resolve({
+        projectKey: 'PLATFORM',
+        history: [],
+        blastTargets: [
+          {
+            rootKey: 'LEO-9',
+            rootSummary: 'Token Signing Service',
+            projectKey: 'LEO',
+            directDependents: ['MOBL-5'],
+            transitiveDependents: ['MOBL-5'],
+            shadowDependents: ['MOBL-5'],
+            affectedProjects: ['LEO', 'MOBL'],
+            affectedTeams: ['Core Platform'],
+            impactedGoals: ['Q4 Mobile Checkout Launch'],
+            relatedRiskIds: ['risk-001'],
+            maxDepth: 1,
+            impactLevel: 'high',
+          },
+        ],
+        ruleConfigs: [],
+        mapping: null,
+        globalSettings: { defaultStaleDays: 30, defaultScopeCreepThreshold: 0.5, defaultCommitOwnershipThreshold: 0.8 },
+        optimalPlan: {
+          projectKey: 'PLATFORM',
+          baselineScore: 34,
+          baselineVerdict: 'HOLD',
+          targetVerdict: 'SHIP',
+          reachable: true,
+          projectedScore: 84,
+          projectedVerdict: 'SHIP',
+          totalScoreDelta: 50,
+          steps: [
+            {
+              intervention: {
+                id: 'resolve_issue:LEO-9',
+                type: 'resolve_issue',
+                targetId: 'LEO-9',
+                label: 'Resolve blocker LEO-9',
+              },
+              scoreDelta: 50,
+              projectedScore: 84,
+              projectedVerdict: 'SHIP',
+              clearedRiskIds: ['risk-001'],
+            },
+          ],
+        },
+        candidates: [
+          {
+            id: 'resolve_issue:LEO-9',
+            type: 'resolve_issue',
+            targetId: 'LEO-9',
+            label: 'Resolve blocker LEO-9',
+          },
+        ],
+        forecast: {
+          status: 'at_risk',
+          slopePerSync: -4,
+          nearestVersionName: 'v2.4',
+          headline: 'Version v2.4 (in 3d) is projected HOLD (30/100) at -4 pts/sync.',
+        },
+        shadowEdges: [
+          {
+            source: { type: 'issue', id: 'MOBL-5', projectKey: 'MOBL' },
+            target: { type: 'issue', id: 'LEO-9', projectKey: 'LEO' },
+            relationship: 'depends_on',
+            createdAt: '2026-12-06T00:00:00Z',
+            origin: 'shadow',
+            evidenceExcerpt: 'Unlinked mention of LEO-9 in MOBL-5',
+          },
+        ],
+        gatePolicy: {
+          enabled: true,
+          blockOnHold: true,
+          blockOnCaution: false,
+          minScore: 50,
+          overrideLabel: 'risk-radar-override',
+        },
+        ledgerEntries: [
+          {
+            id: 'MOBL-1',
+            projectKey: 'MOBL',
+            eventType: 'BREAK_GLASS_OVERRIDE',
+            timestamp: '2026-12-07T00:00:00Z',
+            score: 34,
+            verdict: 'HOLD',
+            actorAccountId: 'acc-1',
+            issueKey: 'MOBL-5',
+            fixVersion: 'v2.4',
+            justification: 'P0 hotfix override',
+            confluencePageUrl: '',
+            blockingRiskIds: ['risk-001'],
+            prevHash: 'GENESIS',
+            entryHash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+          },
+        ],
+        ledgerVerification: { valid: true, checkedCount: 1 },
+      });
+    }
+    if (key === 'simulatePathToGreen') {
+      return Promise.resolve({
+        optimalPlan: null,
+        candidates: [],
+        simulation: {
+          baselineReadiness: { score: 34, verdict: 'HOLD', blockingCount: 2, deltaFromPrevious: null, topReasons: [] },
+          simulatedReadiness: { score: 84, verdict: 'SHIP', blockingCount: 0, deltaFromPrevious: null, topReasons: [] },
+          scoreDelta: 50,
+          flippedToShip: true,
+          clearedRiskIds: ['risk-001'],
+          remainingBlockingCount: 0,
+          appliedInterventions: [],
+        },
+      });
+    }
+    if (key === 'promoteShadowDependency') {
+      return Promise.resolve({ ok: true, sourceKey: 'MOBL-5', targetKey: 'LEO-9', linkType: 'Depends' });
+    }
+    if (key === 'runReleasePreMortem') {
+      return Promise.resolve({
+        aiPowered: true,
+        generatedAt: '2026-12-07T00:00:00Z',
+        headline: 'Cutover risk on checkout gateway',
+        failureModes: [
+          {
+            title: 'OAuth token signing failure',
+            likelihood: 'High',
+            impact: 'Checkout fails in PROD',
+            evidenceKeys: ['LEO-9'],
+            preventionAction: 'Resolve LEO-9 before release cut',
+          },
+        ],
+      });
+    }
+    if (key === 'publishConfluencePassport') {
+      return Promise.resolve({
+        ok: true,
+        pageId: '999',
+        title: 'PLATFORM Release Passport',
+        url: 'https://site.atlassian.net/wiki/pages/999',
+        ledgerEntry: { entryHash: 'abcdef1234567890abcdef1234567890' },
+        verification: { valid: true, checkedCount: 2 },
+        aiPowered: false,
+      });
+    }
+    return Promise.resolve(deltaSnapshot);
+  });
+
+  render(<Dashboard />);
+  await screen.findByText('Showing 7 of 7 risks');
+  expect(screen.getByText('+1 new risks')).toBeDefined();
+  expect(screen.getByText('1 resolved')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Blast Radius' }));
+  await screen.findByText('Predictive Release Weather Forecast');
+  expect(screen.getByText('Path to Green — Counterfactual What-If Simulator')).toBeDefined();
+  expect(screen.getByText(/Shadow Dependencies/)).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Auto-select Shortest Path to SHIP' }));
+  await screen.findByText('Simulated: SHIP (84/100)');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Promote to Jira Link' }));
+  await screen.findByText(/Promoted Shadow Dependency to Jira link/);
+  expect(screen.getByText(/AUDIT CHAIN VERIFIED ✓/)).toBeDefined();
+  expect(screen.getByText(/Workflow Gate & Break-Glass Policy/)).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Run Release Pre-Mortem' }));
+  await screen.findByText('OAuth token signing failure');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Issue Release Passport' }));
+  await screen.findByText(/Issued Release Passport/);
+});

@@ -1,17 +1,26 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import fixture from '../../../fixtures/expected-risks.json';
 import type { RiskSnapshot } from '../../types';
+import { handler as evaluateChangeRisk } from '../mcp/evaluateChangeRisk';
 import { handler as getRiskReport } from '../mcp/getRiskReport';
 import { handler as listMonitoredProjects } from '../mcp/listMonitoredProjects';
 import { handler as askRiskRadar } from './agent';
 import { handler as analyzeBlastRadiusAction } from './blastRadius';
+import { handler as auditSpecDrift } from './auditSpecDrift';
 import { handler as createMitigationTask } from './createMitigationTask';
 import { handler as getReleaseReadiness } from './releaseReadiness';
+import { handler as publishReleasePassport } from './publishReleasePassport';
+import { handler as simulatePathToGreen } from './simulatePathToGreen';
 
-const { kvRecords, snapshotMap, userJiraMock, appJiraMock } = vi.hoisted(() => ({
+vi.mock('@forge/llm', () => ({
+  chat: vi.fn().mockRejectedValue(new Error('offline test fallback')),
+}));
+
+const { kvRecords, snapshotMap, userJiraMock, userConfluenceMock, appJiraMock } = vi.hoisted(() => ({
   kvRecords: new Map<string, unknown>(),
   snapshotMap: new Map<string, RiskSnapshot>(),
   userJiraMock: vi.fn(),
+  userConfluenceMock: vi.fn(),
   appJiraMock: vi.fn(),
 }));
 
@@ -50,7 +59,7 @@ vi.mock('@forge/kvs', () => ({
 
 vi.mock('@forge/api', () => ({
   default: {
-    asUser: () => ({ requestJira: userJiraMock }),
+    asUser: () => ({ requestJira: userJiraMock, requestConfluence: userConfluenceMock }),
     asApp: () => ({ requestJira: appJiraMock }),
   },
   route: (strings: TemplateStringsArray, ...values: unknown[]) =>
@@ -146,6 +155,7 @@ it('reads live RiskSnapshot from storage consistently across Rovo and MCP', asyn
         scope_creep: 0,
         untested_integration: 0,
         team_ownership_gap: 0,
+        cross_team_bottleneck: 0,
       },
       trend: 'stable',
     },
@@ -306,4 +316,43 @@ it('filters team_ownership_gap in Rovo and aggregates multi-project live portfol
   expect(portfolio.text).toContain('Portfolio Release Readiness (Live data)');
   expect(portfolio.text).toContain('**PLAT**: CAUTION (62/100)');
   expect(portfolio.text).toContain('**MOBL**: SHIP (92/100)');
+});
+
+it('runs simulate_path_to_green and evaluate_change_risk MCP pre-merge gate', async () => {
+  const sim = await simulatePathToGreen({ projectKey: 'PLATFORM', targetVerdict: 'SHIP' });
+  expect(sim.projectKey).toBe('PLATFORM');
+  expect(sim.steps.length).toBeGreaterThan(0);
+  expect(sim.projectedScore).toBeGreaterThan(sim.baselineScore);
+  expect(sim.summaryText).toContain('Path to SHIP');
+
+  const changeGate = await evaluateChangeRisk({
+    projectKey: 'PLATFORM',
+    branchName: 'feat/PLAT-123-auth',
+    changedPaths: ['src/auth/oauth.ts'],
+    targetVersion: 'v2.4',
+  });
+  expect(changeGate.projectKey).toBe('PLATFORM');
+  expect(['ALLOW', 'WARN', 'BLOCK']).toContain(changeGate.gateVerdict);
+  expect(changeGate.evaluatedIssues).toContain('PLAT-123');
+  expect(changeGate.prRiskMarkdown).toContain('Risk Radar Pre-Merge Gate');
+  expect(changeGate.prRiskMarkdown).toContain('feat/PLAT-123-auth');
+
+  const drift = await auditSpecDrift({ projectKey: 'PLATFORM' });
+  expect(drift.summaryText).toContain('Semantic Spec Drift Audit');
+  expect(drift.mismatches.length).toBeGreaterThan(0);
+
+  userConfluenceMock.mockImplementation(async (url: string) => {
+    if (url.includes('/wiki/api/v2/spaces')) {
+      return { ok: true, status: 200, json: async () => ({ results: [{ id: '9001', key: 'PLATFORM' }] }) };
+    }
+    if (url.includes('/wiki/api/v2/pages')) {
+      return { ok: true, status: 200, json: async () => ({ id: '888', _links: { webui: '/spaces/PLATFORM/pages/888' } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  });
+
+  const passport = await publishReleasePassport({ projectKey: 'PLATFORM', mode: 'passport', fixVersion: 'v2.4' });
+  expect(passport.ok).toBe(true);
+  expect(passport.entryHash).toHaveLength(64);
+  expect(passport.summaryText).toContain('Published signed Release Passport');
 });

@@ -9,15 +9,13 @@ Use this skill inside **Cursor**, **Claude Code**, **Windsurf**, or **Antigravit
 
 ## Pre-Release Verification Steps
 
-1. **Discover Monitored Projects**:
+1. **Run Pre-Merge Change Risk Gate (`evaluate_change_risk`)**:
+   - Call `evaluate_change_risk({ projectKey, issueKeys, branchName, changedPaths, targetVersion })` before opening or approving a PR.
+   - If `gateVerdict` is `BLOCK`, halt merge/release and paste the returned `prRiskMarkdown` checklist into the PR summary.
+2. **Discover Monitored Projects (`list_monitored_projects`)**:
    - Call `list_monitored_projects` to view all synced Jira projects and their live `readinessScore` and `verdict` (`SHIP`, `CAUTION`, `HOLD`).
-2. **Evaluate Release Gate (`get_release_readiness`)**:
-   - Call `get_release_readiness({ projectKey })` for the target project (e.g., `MOBL` or `PLAT`).
-   - **Gate Rule:**
-     - `HOLD` (`< 50` or `>= 2` critical risks): Recommend **blocking release/merge** and list exact blocking risk IDs and Atlassian evidence URLs.
-     - `CAUTION` (`50-79`): Flag high-priority risks requiring owner sign-off.
-     - `SHIP` (`>= 80` and `0` critical risks): Clear to ship with confidence.
-3. **Inspect Issue Blast Radius (`analyze_blast_radius`)**:
-   - If the PR/branch references a Jira key (e.g., `PLAT-123`), call `analyze_blast_radius({ issueKey })` to check cross-project dependents and affected Teamwork Graph teams.
-4. **Fetch Filtered Evidence (`get_risk_report`)**:
-   - Call `get_risk_report({ projectKey, severity, category })` to retrieve cited Jira/Confluence URLs for the PR review checklist.
+3. **Compute Shortest Path to Green (`simulate_path_to_green`)**:
+   - Call `simulate_path_to_green({ projectKey, targetVerdict: 'SHIP' })` whenever a project is `HOLD` or `CAUTION` to see the minimum ranked unblock steps.
+4. **Inspect Issue Blast Radius & Detailed Risks (`analyze_blast_radius` / `get_risk_report`)**:
+   - Call `analyze_blast_radius({ issueKey })` to check cross-project explicit + Shadow Dependencies and affected Teamwork Graph teams.
+   - Call `get_risk_report({ projectKey, severity, category })` for full evidence citations, and `create_mitigation_task` (only after user confirmation) to file follow-up tasks.

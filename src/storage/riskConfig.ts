@@ -1,10 +1,19 @@
 import { kvs } from '@forge/kvs';
-import type { GlobalSettings, RuleConfig } from '../types';
+import type { GatePolicy, GlobalSettings, RuleConfig } from '../types';
 
 const CONFIG_KEY = 'risk-config';
 const GLOBAL_SETTINGS_KEY = 'global-settings';
 const PROJECT_MAPPINGS_KEY = 'config:project-mappings';
 const CONFIGURED_PROJECTS_KEY = 'config:projects';
+const GATE_POLICY_PREFIX = 'gate-policy';
+
+export const DEFAULT_GATE_POLICY: GatePolicy = {
+  enabled: true,
+  blockOnHold: true,
+  blockOnCaution: false,
+  minScore: 50,
+  overrideLabel: 'risk-radar-override',
+};
 
 export interface ProjectMapping {
   projectKey: string;
@@ -118,4 +127,63 @@ export async function setConfiguredProjects(projectKeys: string[]): Promise<void
     console.error('Failed to set configured projects:', error);
     throw error;
   }
+}
+
+export async function getProjectGatePolicy(projectKey: string): Promise<GatePolicy> {
+  try {
+    const key = `${GATE_POLICY_PREFIX}:${normalizeProjectKey(projectKey)}`;
+    const stored = (await kvs.get(key)) as Partial<GatePolicy> | undefined;
+    if (!stored || typeof stored !== 'object') {
+      return { ...DEFAULT_GATE_POLICY };
+    }
+    return {
+      enabled: typeof stored.enabled === 'boolean' ? stored.enabled : DEFAULT_GATE_POLICY.enabled,
+      blockOnHold:
+        typeof stored.blockOnHold === 'boolean'
+          ? stored.blockOnHold
+          : DEFAULT_GATE_POLICY.blockOnHold,
+      blockOnCaution:
+        typeof stored.blockOnCaution === 'boolean'
+          ? stored.blockOnCaution
+          : DEFAULT_GATE_POLICY.blockOnCaution,
+      minScore:
+        typeof stored.minScore === 'number' && Number.isFinite(stored.minScore)
+          ? Math.max(0, Math.min(100, Math.round(stored.minScore)))
+          : DEFAULT_GATE_POLICY.minScore,
+      overrideLabel:
+        typeof stored.overrideLabel === 'string' && stored.overrideLabel.trim().length > 0
+          ? stored.overrideLabel.trim()
+          : DEFAULT_GATE_POLICY.overrideLabel,
+    };
+  } catch (error) {
+    console.error(`Failed to get gate policy for ${projectKey}:`, error);
+    return { ...DEFAULT_GATE_POLICY };
+  }
+}
+
+export async function setProjectGatePolicy(
+  projectKey: string,
+  policy: Partial<GatePolicy>,
+): Promise<GatePolicy> {
+  const current = await getProjectGatePolicy(projectKey);
+  const next: GatePolicy = {
+    enabled: typeof policy.enabled === 'boolean' ? policy.enabled : current.enabled,
+    blockOnHold:
+      typeof policy.blockOnHold === 'boolean' ? policy.blockOnHold : current.blockOnHold,
+    blockOnCaution:
+      typeof policy.blockOnCaution === 'boolean'
+        ? policy.blockOnCaution
+        : current.blockOnCaution,
+    minScore:
+      typeof policy.minScore === 'number' && Number.isFinite(policy.minScore)
+        ? Math.max(0, Math.min(100, Math.round(policy.minScore)))
+        : current.minScore,
+    overrideLabel:
+      typeof policy.overrideLabel === 'string' && policy.overrideLabel.trim().length > 0
+        ? policy.overrideLabel.trim()
+        : current.overrideLabel,
+  };
+  const key = `${GATE_POLICY_PREFIX}:${normalizeProjectKey(projectKey)}`;
+  await kvs.set(key, next);
+  return next;
 }

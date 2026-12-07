@@ -6,6 +6,13 @@ import api, { route } from '@forge/api';
 import { makeResolver } from '@forge/resolver';
 import mockEdges from '../../fixtures/graph-edges.json';
 import mockEpics from '../../fixtures/jira-epics.json';
+import { generateReleasePreMortem, type ReleasePreMortemResult, type SemanticSpecDriftResult } from '../functions/ai/forgeLlmClient';
+import {
+  appendSpecSyncPatch,
+  auditConfluencePageDrift,
+  publishRunbookDraft,
+  publishSignedReleasePassport,
+} from '../functions/confluence/publishArtifacts';
 import { discoverJiraProjects } from '../functions/ingestion/scheduledFetch';
 import { getCachedSource, isValidBitbucketRepo, isValidIssueKey, normalizeProjectKey } from '../functions/ingestion/shared';
 import { fetchSingleConfluencePageContext } from '../functions/ingestion/teamworkGraph';
@@ -13,16 +20,35 @@ import { handler as createMitigationTaskAction } from '../functions/rovo/createM
 import { recomputeProject } from '../functions/triggers/nightlyRiskRecompute';
 import { analyzeBlastRadius } from '../risk/blastRadius';
 import { demoSnapshot } from '../risk/demoSnapshot';
+import { computeReleaseForecast } from '../risk/forecast';
 import { computeReleaseReadiness } from '../risk/readiness';
+import {
+  computeIssueLeverage,
+  computeOptimalPathToGreen,
+  extractCandidateInterventions,
+  simulateScenario,
+} from '../risk/simulator';
 import {
   resolveLiveOrSampleSnapshot,
   type SnapshotSource,
 } from '../storage/liveSnapshots';
 import {
+  computeOrgBottlenecks,
+  loadMergedOrgGraph,
+  loadProjectSimulationContext,
+} from '../storage/orgGraph';
+import {
+  appendLedgerEntry,
+  getProjectLedger,
+  verifyLedgerChain,
+} from '../storage/releaseLedger';
+import {
   getConfiguredProjects,
   getGlobalSettings,
+  getProjectGatePolicy,
   getProjectMappings,
   getProjectRuleConfig,
+  setProjectGatePolicy,
   setProjectMappings,
   setProjectRuleConfig,
   type ProjectMapping,
@@ -30,14 +56,22 @@ import {
 import { getAllRiskSnapshots, getReadinessHistory } from '../storage/riskSnapshots';
 import type {
   BlastRadiusResult,
+  GatePolicy,
   GlobalSettings,
   GraphDependencyEdge,
   JiraEpic,
+  LedgerVerificationResult,
+  OrgBottleneckEntry,
+  PathToGreenPlan,
   ReadinessHistoryPoint,
+  ReleaseForecast,
+  ReleaseLedgerEntry,
   ReleaseReadiness,
   Risk,
   RiskSnapshot,
   RuleConfig,
+  SimulationIntervention,
+  SimulationResult,
   TeamworkGraphContext,
   TeamworkGraphPullRequest,
 } from '../types';
@@ -52,6 +86,69 @@ export interface DashboardExtras {
   ruleConfigs: RuleConfig[];
   mapping: ProjectMapping | null;
   globalSettings: GlobalSettings;
+  optimalPlan?: PathToGreenPlan;
+  candidates?: SimulationIntervention[];
+  forecast?: ReleaseForecast;
+  shadowEdges?: GraphDependencyEdge[];
+  gatePolicy?: GatePolicy;
+  ledgerEntries?: ReleaseLedgerEntry[];
+  ledgerVerification?: LedgerVerificationResult;
+}
+
+export interface SimulatePathToGreenPayload {
+  projectKey?: string;
+  interventions?: SimulationIntervention[];
+  demoMode?: boolean;
+}
+
+export interface SimulatePathToGreenResponse {
+  optimalPlan: PathToGreenPlan;
+  candidates: SimulationIntervention[];
+  simulation: SimulationResult | null;
+}
+
+export interface PromoteShadowDependencyResponse {
+  ok: boolean;
+  sourceKey: string;
+  targetKey: string;
+  linkType: string;
+}
+
+export interface MacroReadinessPayload {
+  projectKey: string;
+  source: SnapshotSource;
+  readiness: ReleaseReadiness;
+  optimalPlan?: PathToGreenPlan;
+  teams: string[];
+}
+
+export interface TopologyProjectNode {
+  projectKey: string;
+  score: number;
+  verdict: ReleaseReadiness['verdict'];
+  blockingCount: number;
+  teams: string[];
+  goals: string[];
+  topBlocker?: string;
+}
+
+export interface TopologyEdgeItem {
+  id: string;
+  sourceIssue: string;
+  targetIssue: string;
+  sourceProject: string;
+  targetProject: string;
+  relationship: GraphDependencyEdge['relationship'];
+  origin: 'explicit' | 'shadow';
+  evidenceExcerpt?: string;
+}
+
+export interface TopologyDataPayload {
+  source: SnapshotSource;
+  projects: TopologyProjectNode[];
+  edges: TopologyEdgeItem[];
+  bottlenecks: OrgBottleneckEntry[];
+  optimalPlansByProject: Record<string, PathToGreenPlan>;
 }
 
 export interface ProjectSettingsPayload {
@@ -59,6 +156,7 @@ export interface ProjectSettingsPayload {
   ruleConfigs: RuleConfig[];
   mapping: ProjectMapping | null;
   globalSettings: GlobalSettings;
+  gatePolicy?: GatePolicy;
 }
 
 export interface PortfolioProjectRow {
@@ -83,6 +181,8 @@ export interface PortfolioOverview {
   holdCount: number;
   cautionCount: number;
   shipCount: number;
+  bottlenecks?: OrgBottleneckEntry[];
+  shadowDependenciesCount?: number;
 }
 
 export interface SyncAllProjectsResult {
@@ -224,19 +324,73 @@ export type DashboardFunctions = {
     ruleConfigs: RuleConfig[];
     spaceKeys?: string[];
     repository?: string;
+    gatePolicy?: Partial<GatePolicy>;
     recompute?: boolean;
   }) => { ok: boolean; snapshot?: DashboardSnapshot };
+  recordReleasePassport: (payload: {
+    projectKey?: string;
+    fixVersion?: string;
+    justification?: string;
+  }) => { entry: ReleaseLedgerEntry; verification: LedgerVerificationResult };
   getEpicBlastRadius: (payload: { issueKey: string; projectKey?: string }) => BlastRadiusResult;
   getPortfolioOverview: () => PortfolioOverview;
   syncAllProjects: () => SyncAllProjectsResult;
   getIssueRiskContext: () => IssueRiskContext;
   getConfluencePageRiskContext: () => ConfluencePageRiskContext;
+  simulatePathToGreen: (payload: SimulatePathToGreenPayload) => SimulatePathToGreenResponse;
+  promoteShadowDependency: (payload: {
+    sourceKey: string;
+    targetKey: string;
+    relationship?: string;
+  }) => PromoteShadowDependencyResponse;
+  runReleasePreMortem: (payload?: { projectKey?: string; demoMode?: boolean }) => ReleasePreMortemResult;
+  auditConfluenceSpecDrift: (payload: { contentId: string; projectKey?: string }) => {
+    pageId: string;
+    pageTitle: string;
+    versionNumber: number;
+    daysSinceUpdate?: number;
+    audit: SemanticSpecDriftResult;
+  };
+  appendConfluenceSpecSync: (payload: {
+    contentId: string;
+    summary: string;
+    patchLines: string[];
+  }) => { ok: boolean; pageId: string; newVersion: number };
+  publishConfluenceRunbook: (payload: { projectKey: string; spaceKey?: string }) => {
+    ok: boolean;
+    pageId: string;
+    title: string;
+    url: string;
+    aiPowered: boolean;
+  };
+  publishConfluencePassport: (payload: {
+    projectKey: string;
+    fixVersion?: string;
+    justification?: string;
+    spaceKey?: string;
+  }) => {
+    ok: boolean;
+    pageId: string;
+    title: string;
+    url: string;
+    ledgerEntry: ReleaseLedgerEntry;
+    verification: LedgerVerificationResult;
+    aiPowered: boolean;
+  };
+  getMacroReadiness: (payload?: { projectKey?: string }) => MacroReadinessPayload;
+  getTopologyData: (payload?: { demoMode?: boolean }) => TopologyDataPayload;
 };
 
 async function buildPortfolioOverview(): Promise<PortfolioOverview> {
-  const [liveSnapshots, discovered] = await Promise.all([
+  const [liveSnapshots, discovered, mergedOrg] = await Promise.all([
     getAllRiskSnapshots(),
     discoverJiraProjects().catch(() => []),
+    loadMergedOrgGraph().catch(() => ({
+      projectKeys: [],
+      epics: [],
+      graphEdges: mockEdges as GraphDependencyEdge[],
+      source: 'sample' as const,
+    })),
   ]);
 
   const entries: Array<{ snapshot: RiskSnapshot; source: SnapshotSource }> =
@@ -275,6 +429,11 @@ async function buildPortfolioOverview(): Promise<PortfolioOverview> {
 
   const totalScore = projects.reduce((sum, p) => sum + p.readiness.score, 0);
   const averageReadiness = projects.length > 0 ? Math.round(totalScore / projects.length) : 100;
+  const bottlenecks =
+    liveSnapshots.length > 0
+      ? await computeOrgBottlenecks(liveSnapshots, mergedOrg.graphEdges).catch(() => [])
+      : [];
+  const shadowDependenciesCount = mergedOrg.graphEdges.filter((e) => e.origin === 'shadow').length;
 
   return {
     projects,
@@ -283,6 +442,8 @@ async function buildPortfolioOverview(): Promise<PortfolioOverview> {
     holdCount: projects.filter((p) => p.readiness.verdict === 'HOLD').length,
     cautionCount: projects.filter((p) => p.readiness.verdict === 'CAUTION').length,
     shipCount: projects.filter((p) => p.readiness.verdict === 'SHIP').length,
+    bottlenecks,
+    shadowDependenciesCount,
   };
 }
 
@@ -369,13 +530,24 @@ export const handler = makeResolver<DashboardFunctions>({
     const activeProject = resolved?.snapshot.projectKey ?? projectKey;
     const source: SnapshotSource = resolved?.source ?? 'sample';
 
-    const [history, ruleConfigs, mappings, globalSettings, graphCtx] = await Promise.all([
-      getReadinessHistory(activeProject),
-      getProjectRuleConfig(activeProject),
-      getProjectMappings(),
-      getGlobalSettings(),
-      loadProjectGraphContext(activeProject, source),
-    ]);
+    const [history, ruleConfigs, mappings, globalSettings, graphCtx, simCtx, mergedOrg, gatePolicy, ledgerEntries] =
+      await Promise.all([
+        getReadinessHistory(activeProject),
+        getProjectRuleConfig(activeProject),
+        getProjectMappings(),
+        getGlobalSettings(),
+        loadProjectGraphContext(activeProject, source),
+        loadProjectSimulationContext(activeProject, source),
+        loadMergedOrgGraph(activeProject).catch(() => null),
+        getProjectGatePolicy(activeProject),
+        getProjectLedger(activeProject, 25),
+      ]);
+    const ledgerVerification = verifyLedgerChain(ledgerEntries);
+
+    const effectiveEpics = mergedOrg && mergedOrg.epics.length > 0 ? mergedOrg.epics : graphCtx.epics;
+    const effectiveEdges =
+      mergedOrg && mergedOrg.graphEdges.length > 0 ? mergedOrg.graphEdges : graphCtx.graphEdges;
+    const effectiveTwg = mergedOrg?.teamworkGraph ?? graphCtx.teamworkGraph;
 
     const candidateKeys = Array.from(
       new Set([
@@ -388,10 +560,10 @@ export const handler = makeResolver<DashboardFunctions>({
       .map((issueKey) =>
         analyzeBlastRadius({
           issueKey,
-          epics: graphCtx.epics,
-          graphEdges: graphCtx.graphEdges,
+          epics: effectiveEpics,
+          graphEdges: effectiveEdges,
           risks: resolved?.snapshot.risks || [],
-          teamworkGraph: graphCtx.teamworkGraph,
+          teamworkGraph: effectiveTwg,
         }),
       )
       .sort(
@@ -403,6 +575,25 @@ export const handler = makeResolver<DashboardFunctions>({
       .slice(0, 8);
 
     const mapping = mappings.find((m) => normalizeProjectKey(m.projectKey) === activeProject) ?? null;
+    const readiness =
+      resolved?.snapshot.readiness ?? computeReleaseReadiness(resolved?.snapshot.risks || []);
+    const candidates = extractCandidateInterventions(
+      simCtx,
+      resolved?.snapshot ?? makeEmptySnapshot(activeProject),
+    );
+    const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 4);
+    const forecast = computeReleaseForecast({
+      projectKey: activeProject,
+      readiness,
+      history,
+      projectVersions: simCtx.projectVersions,
+    });
+    const shadowEdges = effectiveEdges.filter(
+      (e) =>
+        e.origin === 'shadow' &&
+        (e.source.projectKey.toUpperCase() === activeProject ||
+          e.target.projectKey.toUpperCase() === activeProject),
+    );
 
     return {
       projectKey: activeProject,
@@ -411,6 +602,13 @@ export const handler = makeResolver<DashboardFunctions>({
       ruleConfigs,
       mapping,
       globalSettings,
+      optimalPlan,
+      candidates,
+      forecast,
+      shadowEdges,
+      gatePolicy,
+      ledgerEntries,
+      ledgerVerification,
     };
   },
   getDemoScenarioSnapshot: async ({ context }) => {
@@ -460,13 +658,14 @@ export const handler = makeResolver<DashboardFunctions>({
   getProjectSettings: async ({ context, payload }) => {
     requireAccountId(context.accountId);
     const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
-    const [ruleConfigs, mappings, globalSettings] = await Promise.all([
+    const [ruleConfigs, mappings, globalSettings, gatePolicy] = await Promise.all([
       getProjectRuleConfig(projectKey),
       getProjectMappings(),
       getGlobalSettings(),
+      getProjectGatePolicy(projectKey),
     ]);
     const mapping = mappings.find((m) => normalizeProjectKey(m.projectKey) === projectKey) ?? null;
-    return { projectKey, ruleConfigs, mapping, globalSettings };
+    return { projectKey, ruleConfigs, mapping, globalSettings, gatePolicy };
   },
   saveProjectSettings: async ({ context, payload }) => {
     const accountId = requireAccountId(context.accountId);
@@ -477,6 +676,9 @@ export const handler = makeResolver<DashboardFunctions>({
     }
 
     await setProjectRuleConfig(projectKey, payload.ruleConfigs || []);
+    if (payload.gatePolicy) {
+      await setProjectGatePolicy(projectKey, payload.gatePolicy);
+    }
 
     const existing = await getProjectMappings();
     const filtered = existing.filter((m) => normalizeProjectKey(m.projectKey) !== projectKey);
@@ -611,25 +813,61 @@ export const handler = makeResolver<DashboardFunctions>({
     const source: SnapshotSource = resolved?.source ?? 'live';
     const userScoped = await applyUserRiskActions(snapshot, accountId);
     const readiness = userScoped.readiness ?? computeReleaseReadiness(userScoped.risks);
-    const graphCtx = await loadProjectGraphContext(userScoped.projectKey, source);
+    const [graphCtx, mergedOrg, allLiveSnapshots] = await Promise.all([
+      loadProjectGraphContext(userScoped.projectKey, source),
+      loadMergedOrgGraph(userScoped.projectKey).catch(() => null),
+      getAllRiskSnapshots().catch(() => []),
+    ]);
+
+    const effectiveEpics = mergedOrg && mergedOrg.epics.length > 0 ? mergedOrg.epics : graphCtx.epics;
+    const effectiveEdges =
+      mergedOrg && mergedOrg.graphEdges.length > 0 ? mergedOrg.graphEdges : graphCtx.graphEdges;
+    const effectiveTwg = mergedOrg?.teamworkGraph ?? graphCtx.teamworkGraph;
+
+    const allMonitoredRisks =
+      allLiveSnapshots.length > 0
+        ? allLiveSnapshots.flatMap((s) => s.risks)
+        : userScoped.risks;
 
     const relatedRisks = issueKey
-      ? userScoped.risks.filter(
+      ? allMonitoredRisks.filter(
           (risk) =>
             risk.affectedEpics.some((k) => k.toUpperCase() === issueKey) ||
             risk.evidence.some((e) => e.id.toUpperCase() === issueKey),
         )
       : userScoped.risks;
 
-    const blastRadius = issueKey && isValidIssueKey(issueKey)
-      ? analyzeBlastRadius({
-          issueKey,
-          epics: graphCtx.epics,
-          graphEdges: graphCtx.graphEdges,
-          risks: userScoped.risks,
-          teamworkGraph: graphCtx.teamworkGraph,
-        })
-      : null;
+    let blastRadius =
+      issueKey && isValidIssueKey(issueKey)
+        ? analyzeBlastRadius({
+            issueKey,
+            epics: effectiveEpics,
+            graphEdges: effectiveEdges,
+            risks: allMonitoredRisks,
+            teamworkGraph: effectiveTwg,
+          })
+        : null;
+
+    if (blastRadius && issueKey) {
+      const targetSnapshots =
+        allLiveSnapshots.length > 0
+          ? allLiveSnapshots.filter((s) =>
+              blastRadius!.affectedProjects.includes(s.projectKey.toUpperCase()) ||
+              s.projectKey.toUpperCase() === userScoped.projectKey.toUpperCase(),
+            )
+          : [snapshot];
+      const projectContexts = await Promise.all(
+        targetSnapshots.slice(0, 6).map(async (snap) => ({
+          projectKey: snap.projectKey,
+          context: await loadProjectSimulationContext(snap.projectKey, source),
+          baselineSnapshot: snap,
+        })),
+      );
+      const leverage = await computeIssueLeverage(issueKey, projectContexts).catch(() => []);
+      if (leverage.length > 0) {
+        blastRadius = { ...blastRadius, crossProjectLeverage: leverage };
+      }
+    }
 
     const linkedPullRequests = (graphCtx.teamworkGraph?.linkedPullRequests || []).filter(
       (pr) => !issueKey || pr.issueKey.toUpperCase() === issueKey,
@@ -800,6 +1038,268 @@ export const handler = makeResolver<DashboardFunctions>({
         ...(url ? { url } : {}),
       })),
       monitoredProjectCount: hasLive ? liveSnapshots.length : 0,
+    };
+  },
+  simulatePathToGreen: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
+    const source: SnapshotSource = payload?.demoMode ? 'sample' : 'live';
+    const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
+    const effectiveSource = payload?.demoMode ? 'sample' : (resolved?.source ?? source);
+    const activeProject = payload?.demoMode ? 'PLATFORM' : (resolved?.snapshot.projectKey ?? projectKey);
+
+    const simCtx = await loadProjectSimulationContext(activeProject, effectiveSource);
+    const baseSnapshot = payload?.demoMode ? demoSnapshot : (resolved?.snapshot ?? makeEmptySnapshot(activeProject));
+    const candidates = extractCandidateInterventions(simCtx, baseSnapshot);
+    const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 4);
+    const selected = Array.isArray(payload?.interventions) ? payload.interventions : [];
+    const simulation =
+      selected.length > 0 ? await simulateScenario(simCtx, selected, baseSnapshot) : null;
+
+    return {
+      optimalPlan,
+      candidates,
+      simulation,
+    };
+  },
+  promoteShadowDependency: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const sourceKey = typeof payload?.sourceKey === 'string' ? payload.sourceKey.trim().toUpperCase() : '';
+    const targetKey = typeof payload?.targetKey === 'string' ? payload.targetKey.trim().toUpperCase() : '';
+    if (!isValidIssueKey(sourceKey) || !isValidIssueKey(targetKey)) {
+      throw new Error('Invalid source or target Jira issue key.');
+    }
+
+    const typesResponse = await api.asUser().requestJira(route`/rest/api/3/issueLinkType`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!typesResponse.ok) {
+      throw new Error(`Failed to fetch Jira link types (HTTP ${typesResponse.status}).`);
+    }
+    const typesData = (await typesResponse.json()) as {
+      issueLinkTypes?: Array<{ name?: string; inward?: string; outward?: string }>;
+    };
+    const linkTypes = typesData.issueLinkTypes || [];
+    const desired = (payload?.relationship || 'blocks').toLowerCase();
+    const chosen =
+      linkTypes.find((t) => (t.name || '').toLowerCase().includes(desired)) ||
+      linkTypes.find((t) => (t.name || '').toLowerCase().includes('depend')) ||
+      linkTypes.find((t) => (t.name || '').toLowerCase().includes('relat')) ||
+      linkTypes[0];
+
+    if (!chosen?.name) {
+      throw new Error('No Jira issue link types available on this site.');
+    }
+
+    const linkRes = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: { name: chosen.name },
+        inwardIssue: { key: sourceKey },
+        outwardIssue: { key: targetKey },
+      }),
+    });
+
+    if (!linkRes.ok) {
+      const text = await linkRes.text();
+      throw new Error(`Failed to create Jira link (HTTP ${linkRes.status}): ${text}`);
+    }
+
+    return {
+      ok: true,
+      sourceKey,
+      targetKey,
+      linkType: chosen.name,
+    };
+  },
+  recordReleasePassport: async ({ context, payload }) => {
+    const accountId = requireAccountId(context.accountId);
+    const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
+    const resolved = await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
+    const snapshot = resolved?.snapshot ?? makeEmptySnapshot(projectKey);
+    const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
+    const blockingRiskIds = snapshot.risks
+      .filter((r) => r.severity === 'critical' || r.severity === 'high')
+      .slice(0, 10)
+      .map((r) => r.id);
+
+    const entry = await appendLedgerEntry({
+      projectKey: snapshot.projectKey,
+      eventType: 'RELEASE_PASSPORT',
+      score: readiness.score,
+      verdict: readiness.verdict,
+      actorAccountId: accountId,
+      fixVersion: payload?.fixVersion || 'current',
+      justification:
+        payload?.justification?.trim() ||
+        `Release Passport recorded at ${readiness.verdict} (${readiness.score}/100).`,
+      blockingRiskIds,
+    });
+    const allEntries = await getProjectLedger(snapshot.projectKey, 25);
+    const verification = verifyLedgerChain(allEntries);
+    return { entry, verification };
+  },
+  runReleasePreMortem: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
+    const resolved = payload?.demoMode
+      ? { snapshot: demoSnapshot, source: 'sample' as const }
+      : await resolveLiveOrSampleSnapshot(projectKey, { allowSampleFallback: true });
+    const snapshot = resolved?.snapshot ?? makeEmptySnapshot(projectKey);
+    const source = resolved?.source ?? 'sample';
+    const [simCtx, merged] = await Promise.all([
+      loadProjectSimulationContext(snapshot.projectKey, source),
+      loadMergedOrgGraph(snapshot.projectKey).catch(() => null),
+    ]);
+    const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 4);
+    const shadowEdges = (merged?.graphEdges || []).filter((e) => e.origin === 'shadow');
+    return generateReleasePreMortem({
+      projectKey: snapshot.projectKey,
+      snapshot,
+      shadowEdges,
+      optimalPlan,
+    });
+  },
+  auditConfluenceSpecDrift: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const contentId = String(payload?.contentId || '').trim();
+    if (!contentId) {
+      throw new Error('Confluence contentId is required.');
+    }
+    return auditConfluencePageDrift({
+      contentId,
+      projectKey: payload?.projectKey,
+    });
+  },
+  appendConfluenceSpecSync: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const contentId = String(payload?.contentId || '').trim();
+    if (!contentId) {
+      throw new Error('Confluence contentId is required.');
+    }
+    return appendSpecSyncPatch({
+      contentId,
+      summary: payload.summary,
+      patchLines: payload.patchLines || [],
+    });
+  },
+  publishConfluenceRunbook: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
+    return publishRunbookDraft({ projectKey, spaceKey: payload?.spaceKey });
+  },
+  publishConfluencePassport: async ({ context, payload }) => {
+    const accountId = requireAccountId(context.accountId);
+    const projectKey = extractProjectKey(context, payload) ?? 'PLAT';
+    return publishSignedReleasePassport({
+      projectKey,
+      fixVersion: payload?.fixVersion,
+      justification: payload?.justification,
+      spaceKey: payload?.spaceKey,
+      actorAccountId: accountId,
+    });
+  },
+  getMacroReadiness: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const requested = typeof payload?.projectKey === 'string' ? payload.projectKey.trim() : '';
+    const resolved = await resolveLiveOrSampleSnapshot(requested || undefined, {
+      allowSampleFallback: true,
+    });
+    const snapshot = resolved?.snapshot ?? demoSnapshot;
+    const source: SnapshotSource = resolved?.source ?? 'sample';
+    const readiness = snapshot.readiness ?? computeReleaseReadiness(snapshot.risks);
+    const simCtx = await loadProjectSimulationContext(snapshot.projectKey, source);
+    const optimalPlan = await computeOptimalPathToGreen(simCtx, 'SHIP', 3);
+    return {
+      projectKey: snapshot.projectKey,
+      source,
+      readiness,
+      optimalPlan,
+      teams: (snapshot.teamworkGraph?.teams || []).map((t) => t.displayName),
+    };
+  },
+  getTopologyData: async ({ context, payload }) => {
+    requireAccountId(context.accountId);
+    const useDemo = Boolean(payload?.demoMode);
+    const liveSnapshots = useDemo ? [] : await getAllRiskSnapshots().catch(() => []);
+    const merged = useDemo
+      ? {
+          projectKeys: ['PLATFORM', 'MOBILE', 'PAYMENTS'],
+          epics: [],
+          graphEdges: mockEdges as GraphDependencyEdge[],
+          teamworkGraph: undefined,
+          source: 'sample' as const,
+        }
+      : await loadMergedOrgGraph();
+
+    const snapshots = liveSnapshots.length > 0 ? liveSnapshots : [demoSnapshot];
+    const source: SnapshotSource = liveSnapshots.length > 0 && !useDemo ? 'live' : 'sample';
+
+    const projectsMap = new Map<string, TopologyProjectNode>();
+    for (const snap of snapshots) {
+      const readiness = snap.readiness ?? computeReleaseReadiness(snap.risks);
+      projectsMap.set(snap.projectKey.toUpperCase(), {
+        projectKey: snap.projectKey.toUpperCase(),
+        score: readiness.score,
+        verdict: readiness.verdict,
+        blockingCount: readiness.blockingCount,
+        teams: (snap.teamworkGraph?.teams || []).map((t) => t.displayName),
+        goals: merged.teamworkGraph?.projectGoals?.[snap.projectKey.toUpperCase()] || [],
+        topBlocker: readiness.topReasons[0],
+      });
+    }
+
+    const edges: TopologyEdgeItem[] = [];
+    for (const edge of merged.graphEdges) {
+      if (edge.source.type !== 'issue' || edge.target.type !== 'issue') continue;
+      const sourceProject = edge.source.projectKey.toUpperCase();
+      const targetProject = edge.target.projectKey.toUpperCase();
+      for (const proj of [sourceProject, targetProject]) {
+        if (!projectsMap.has(proj)) {
+          projectsMap.set(proj, {
+            projectKey: proj,
+            score: 75,
+            verdict: 'CAUTION',
+            blockingCount: 1,
+            teams: (merged.teamworkGraph?.teamsBySpace?.[proj] || []).map((t) => t.displayName),
+            goals: merged.teamworkGraph?.projectGoals?.[proj] || [],
+          });
+        }
+      }
+      edges.push({
+        id: `${edge.source.id}->${edge.target.id}:${edge.relationship}`,
+        sourceIssue: edge.source.id.toUpperCase(),
+        targetIssue: edge.target.id.toUpperCase(),
+        sourceProject,
+        targetProject,
+        relationship: edge.relationship,
+        origin: edge.origin === 'shadow' ? 'shadow' : 'explicit',
+        ...(edge.evidenceExcerpt ? { evidenceExcerpt: edge.evidenceExcerpt } : {}),
+      });
+    }
+
+    const optimalPlansByProject: Record<string, PathToGreenPlan> = {};
+    for (const snap of snapshots.slice(0, 6)) {
+      const simCtx = await loadProjectSimulationContext(snap.projectKey, source);
+      optimalPlansByProject[snap.projectKey.toUpperCase()] = await computeOptimalPathToGreen(
+        simCtx,
+        'SHIP',
+        3,
+      );
+    }
+
+    const bottlenecks =
+      liveSnapshots.length > 0 && !useDemo
+        ? await computeOrgBottlenecks(liveSnapshots, merged.graphEdges).catch(() => [])
+        : [];
+
+    return {
+      source,
+      projects: Array.from(projectsMap.values()).sort((a, b) => a.score - b.score),
+      edges,
+      bottlenecks,
+      optimalPlansByProject,
     };
   },
 });

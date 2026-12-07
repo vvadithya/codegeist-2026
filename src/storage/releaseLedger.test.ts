@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  GENESIS_HASH,
+  appendLedgerEntry,
+  getProjectLedger,
+  verifyLedgerChain,
+} from './releaseLedger';
+
+const { entityRecords } = vi.hoisted(() => ({
+  entityRecords: new Map<string, Map<string, unknown>>(),
+}));
+
+vi.mock('@forge/kvs', () => ({
+  kvs: {
+    entity: (name: string) => {
+      let map = entityRecords.get(name);
+      if (!map) {
+        map = new Map<string, unknown>();
+        entityRecords.set(name, map);
+      }
+      return {
+        get: async (key: string) => map!.get(key),
+        set: async (key: string, value: unknown) => {
+          map!.set(key, value);
+        },
+        query: () => ({
+          index: (_indexName: string, opts?: { partition?: string[] }) => ({
+            getMany: async () => {
+              const partitionKey = opts?.partition?.[0];
+              const results = Array.from(map!.entries())
+                .filter(([, value]) => {
+                  const rec = value as { projectKey?: string };
+                  return !partitionKey || rec.projectKey === partitionKey;
+                })
+                .map(([key, value]) => ({ key, value }));
+              return { results, nextCursor: undefined };
+            },
+          }),
+        }),
+      };
+    },
+  },
+}));
+
+beforeEach(() => {
+  entityRecords.clear();
+});
+
+describe('SHA-256 releaseLedger', () => {
+  it('chains entries with SHA-256 digests and verifies intact chains', async () => {
+    const first = await appendLedgerEntry({
+      projectKey: 'MOBL',
+      eventType: 'BREAK_GLASS_OVERRIDE',
+      score: 35,
+      verdict: 'HOLD',
+      actorAccountId: 'acc-1',
+      issueKey: 'MOBL-5',
+      justification: 'P0 hotfix override',
+      blockingRiskIds: ['risk-001'],
+      timestamp: '2026-12-07T10:00:00.000Z',
+    });
+
+    const second = await appendLedgerEntry({
+      projectKey: 'MOBL',
+      eventType: 'RELEASE_PASSPORT',
+      score: 88,
+      verdict: 'SHIP',
+      actorAccountId: 'acc-2',
+      fixVersion: 'v2.4',
+      justification: 'Signed Go/No-Go sign-off',
+      confluencePageUrl: 'https://site.atlassian.net/wiki/pages/101',
+      blockingRiskIds: [],
+      timestamp: '2026-12-07T11:00:00.000Z',
+    });
+
+    expect(first.prevHash).toBe(GENESIS_HASH);
+    expect(second.prevHash).toBe(first.entryHash);
+
+    const ledger = await getProjectLedger('MOBL');
+    expect(ledger).toHaveLength(2);
+    expect(verifyLedgerChain(ledger)).toEqual({ valid: true, checkedCount: 2 });
+  });
+
+  it('detects tampering if any ledger entry field is altered', async () => {
+    await appendLedgerEntry({
+      projectKey: 'PLAT',
+      eventType: 'BREAK_GLASS_OVERRIDE',
+      score: 40,
+      verdict: 'HOLD',
+      actorAccountId: 'acc-1',
+      issueKey: 'PLAT-1',
+      justification: 'Original justification',
+      timestamp: '2026-12-07T10:00:00.000Z',
+    });
+
+    const ledger = await getProjectLedger('PLAT');
+    const tampered = [{ ...ledger[0], score: 95 }];
+    const verification = verifyLedgerChain(tampered);
+
+    expect(verification.valid).toBe(false);
+    expect(verification.brokenAtId).toBe(ledger[0].id);
+  });
+});

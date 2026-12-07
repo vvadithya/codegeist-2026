@@ -1,0 +1,251 @@
+:root {
+  color-scheme: light dark;
+  --rr-bg: var(--ds-surface, #f7f8f9);
+  --rr-card: var(--ds-surface-raised, #ffffff);
+  --rr-border: var(--ds-border, #dfe1e6);
+  --rr-text: var(--ds-text, #172b4d);
+  --rr-subtle: var(--ds-text-subtle, #44546f);
+  --rr-hold: #e2483d;
+  --rr-caution: #e2a100;
+  --rr-ship: #22a06b;
+  --rr-shadow: #6e5dc6;
+  --rr-accent: #0c66e4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 20px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+  background: var(--rr-bg);
+  color: var(--rr-text);
+}
+
+.rr-shell {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rr-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: var(--rr-card);
+  border: 1px solid var(--rr-border);
+  border-radius: 10px;
+  padding: 16px 20px;
+}
+
+.rr-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.rr-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--rr-subtle);
+}
+
+.rr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rr-btn {
+  border: 1px solid var(--rr-border);
+  background: var(--rr-card);
+  color: var(--rr-text);
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rr-btn-primary {
+  background: var(--rr-accent);
+  border-color: var(--rr-accent);
+  color: #ffffff;
+}
+
+.rr-btn-success {
+  background: var(--rr-ship);
+  border-color: var(--rr-ship);
+  color: #ffffff;
+}
+
+.rr-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.rr-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 960px) {
+  .rr-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rr-canvas-card,
+.rr-drawer-card {
+  background: var(--rr-card);
+  border: 1px solid var(--rr-border);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.rr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--rr-subtle);
+  margin-bottom: 10px;
+}
+
+.rr-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-right: 5px;
+}
+
+.rr-pill {
+  display: inline-block;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.rr-pill-hold {
+  background: var(--rr-hold);
+}
+.rr-pill-caution {
+  background: var(--rr-caution);
+  color: #172b4d;
+}
+.rr-pill-ship {
+  background: var(--rr-ship);
+}
+.rr-pill-shadow {
+  background: var(--rr-shadow);
+}
+
+.rr-edge-row {
+  border: 1px solid var(--rr-border);
+  border-radius: 8px;
+  padding: 10px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rr-node {
+  cursor: pointer;
+}
+
+.rr-banner {
+  background: var(--rr-card);
+  border-left: 4px solid var(--rr-ship);
+  border-top: 1px solid var(--rr-border);
+  border-right: 1px solid var(--rr-border);
+  border-bottom: 1px solid var(--rr-border);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.rr-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 780px) {
+  .rr-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.rr-kpi-card,
+.rr-section-card {
+  background: var(--rr-card);
+  border: 1px solid var(--rr-border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.rr-kpi-label {
+  font-size: 12px;
+  color: var(--rr-subtle);
+  margin: 0 0 4px;
+}
+
+.rr-kpi-value {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.rr-lower-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 16px;
+}
+
+@media (max-width: 960px) {
+  .rr-lower-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.rr-table th,
+.rr-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rr-border);
+}
+
+.rr-table th {
+  font-size: 12px;
+  color: var(--rr-subtle);
+  font-weight: 600;
+}
+
+.rr-table tbody tr {
+  cursor: pointer;
+}
+
+.rr-table tbody tr:hover {
+  background: rgba(12, 102, 228, 0.06);
+}
+
+.rr-row-selected {
+  background: rgba(12, 102, 228, 0.1);
+}

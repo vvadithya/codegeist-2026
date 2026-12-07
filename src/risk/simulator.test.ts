@@ -94,7 +94,7 @@ describe('Path-to-Green simulator & issue leverage', () => {
     ]);
 
     expect(sim.scoreDelta).toBeGreaterThan(0);
-    expect(sim.clearedRiskIds.some((id) => id.includes('critical-path') || id.includes('orphaned'))).toBe(true);
+    expect(sim.clearedRiskIds.some((id) => id.includes('blocked-path') || id.includes('orphaned'))).toBe(true);
   });
 
   it('computes a minimal ordered Path to Green toward SHIP', async () => {

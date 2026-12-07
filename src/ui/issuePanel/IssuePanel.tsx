@@ -152,6 +152,43 @@ export function IssuePanel() {
                 </TagGroup>
               </Inline>
             )}
+            {ctx.blastRadius.shadowDependents && ctx.blastRadius.shadowDependents.length > 0 && (
+              <Text color="color.text.subtle">
+                Shadow (unlinked) dependents: {ctx.blastRadius.shadowDependents.join(', ')}
+              </Text>
+            )}
+            {ctx.blastRadius.impactedGoals && ctx.blastRadius.impactedGoals.length > 0 && (
+              <Text color="color.text.subtle">
+                Impacted Atlassian Goals: {ctx.blastRadius.impactedGoals.join(', ')}
+              </Text>
+            )}
+            {ctx.blastRadius.crossProjectLeverage && ctx.blastRadius.crossProjectLeverage.length > 0 && (
+              <Box xcss={cardStyle}>
+                <Stack space="space.075">
+                  <Inline space="space.100" alignBlock="center" shouldWrap>
+                    <Lozenge appearance="moved">CROSS-PROJECT LEVERAGE</Lozenge>
+                    <Text>
+                      Resolving {ctx.blastRadius.rootKey} unblocks{' '}
+                      {ctx.blastRadius.crossProjectLeverage
+                        .map(
+                          (l) =>
+                            `${l.projectKey} +${l.scoreDelta} pts (${l.currentVerdict} ${l.currentScore} → ${l.projectedVerdict} ${l.projectedScore})`,
+                        )
+                        .join(' · ')}
+                    </Text>
+                  </Inline>
+                  {ctx.blastRadius.suggestedUnblockOwners &&
+                    ctx.blastRadius.suggestedUnblockOwners.length > 0 && (
+                      <Text color="color.text.subtle">
+                        Suggested Teamwork Graph backup owner:{' '}
+                        {ctx.blastRadius.suggestedUnblockOwners
+                          .map((o) => `${o.displayName}${o.teamName ? ` (${o.teamName})` : ''}`)
+                          .join(', ')}
+                      </Text>
+                    )}
+                </Stack>
+              </Box>
+            )}
           </Stack>
         </Box>
       )}

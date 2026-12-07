@@ -23,6 +23,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build Custom UI topology bundle
+        run: npm run build:topology
+
       - name: Typecheck
         run: npm run typecheck
 

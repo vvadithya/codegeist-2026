@@ -210,3 +210,39 @@ export interface GlobalSettings {
   defaultScopeCreepThreshold: number;
   defaultCommitOwnershipThreshold: number;
 }
+
+export interface GatePolicy {
+  enabled: boolean;
+  blockOnHold: boolean;
+  blockOnCaution: boolean;
+  minScore: number;
+  overrideLabel: string;
+}
+
+export type ReleaseLedgerEventType =
+  | 'RELEASE_PASSPORT'
+  | 'BREAK_GLASS_OVERRIDE'
+  | 'GATE_BLOCKED';
+
+export interface ReleaseLedgerEntry {
+  id: string;
+  projectKey: string;
+  eventType: ReleaseLedgerEventType;
+  timestamp: string;
+  score: number;
+  verdict: ReleaseVerdict;
+  actorAccountId: string;
+  issueKey: string;
+  fixVersion: string;
+  justification: string;
+  confluencePageUrl: string;
+  blockingRiskIds: string[];
+  prevHash: string;
+  entryHash: string;
+}
+
+export interface LedgerVerificationResult {
+  valid: boolean;
+  checkedCount: number;
+  brokenAtId?: string;
+}

@@ -205,6 +205,35 @@ export function PortfolioPage() {
         </SectionMessage>
       )}
 
+      {overview.bottlenecks && overview.bottlenecks.length > 0 && (
+        <Box xcss={cardStyle}>
+          <Stack space="space.100">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Lozenge appearance="removed">ORG BOTTLENECK LEADERBOARD</Lozenge>
+              <Heading as="h3" size="small">
+                Highest-Leverage Cross-Project Blockers
+              </Heading>
+              {typeof overview.shadowDependenciesCount === 'number' && overview.shadowDependenciesCount > 0 && (
+                <Lozenge appearance="inprogress">
+                  {overview.shadowDependenciesCount} Shadow Dependencies
+                </Lozenge>
+              )}
+            </Inline>
+            {overview.bottlenecks.map((item) => (
+              <Text key={item.projectKey}>
+                {item.projectKey} blocks {item.blockedProjects.join(', ')} ({item.explicitChains} explicit ·{' '}
+                {item.shadowChains} shadow)
+                {item.topBlockerKey
+                  ? ` — top blocker ${item.topBlockerKey}${
+                      item.topBlockerLeveragePts ? ` (+${item.topBlockerLeveragePts} pts org-wide leverage)` : ''
+                    }`
+                  : ''}
+              </Text>
+            ))}
+          </Stack>
+        </Box>
+      )}
+
       {chartData.length > 0 && (
         <BarChart
           title="Release Readiness Score by Project"

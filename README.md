@@ -2,10 +2,10 @@
 
 # Cross-Project Risk Radar
 
-A native Atlassian Forge app for software teams that turns scattered Jira dependencies, Confluence specs, release versions, and Teamwork Graph ownership into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness score—inside Jira, Confluence, Rovo Chat, and IDE coding agents.
+A native Atlassian Forge app for software teams that turns scattered Jira dependencies (explicit and hidden "shadow" references), Confluence specs, Teamwork Graph ownership/goals, and release versions into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness gate, counterfactual **Path to Green** simulator, and tamper-evident release governance engine—inside Jira, Confluence, Jira Automation, Rovo Chat, and IDE coding agents.
 
 [![CI](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml)
-![Tests: 87 passing](https://img.shields.io/badge/Tests-87_passing-2ea44f)
+![Tests: 117 passing](https://img.shields.io/badge/Tests-117_passing-2ea44f)
 ![Forge Lint: 0 warnings](https://img.shields.io/badge/Forge_Lint-0_warnings-2ea44f)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
@@ -13,7 +13,7 @@ A native Atlassian Forge app for software teams that turns scattered Jira depend
 <p><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2Fvvadithya%2Fcodegeist-2026&label=REPOSITORY%20VIEWS&labelColor=%2316243D&countColor=%230052CC&style=for-the-badge" height="34" alt="Repository Views" /></p>
 
 > Built for **Codegeist 2026** (*Apps for Software Teams* · *"Build with context. Ship with confidence."*).  
-> Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v3.9.0`
+> Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v4.0.0` (`Runs on Atlassian` Eligible)
 
 ---
 
@@ -90,50 +90,53 @@ Impact-colored hotspot bars paired with a step-by-step multi-hop dependency casc
 
 ---
 
-## What's inside
+## What's inside (v4.0)
 
-### 5 Native Forge UI Kit surfaces (`@forge/react`, `render: native`)
+### 6 Interactive Jira & Confluence Surfaces (`@forge/react` + Zero-Egress Custom UI)
 
 | Surface | Module | What it does |
 |---|---|---|
-| **Risk Radar Command Center** | `jira:projectPage` | Per-project Readiness Hero (`SHIP`/`CAUTION`/`HOLD`, progress bar, 1-click **Demo Scenario** toggle), searchable **Risk Register** with **Create Task** & **Post Alert** modals, **Analytics & Trends** charts, **Blast Radius** inspector, and **Rules & Settings** (`R01`–`R09` configuration). |
-| **Portfolio Risk Radar** | `jira:globalPage` | Org-wide readiness bar chart + risk matrix table, auto-discovery of all site projects, and batched **Sync All Projects**. |
-| **Issue Risk & Blast Radius** | `jira:issuePanel` | Shows downstream dependents, Teamwork Graph teams/linked PRs, and issue-scoped risks directly inside Jira issues. |
-| **Release Readiness Radar** | `jira:dashboardGadget` | Compact Jira Dashboard widget with a live project selector and top blockers. |
-| **Spec Freshness Byline** | `confluence:contentBylineItem` | Confluence page header popup flagging `DRIFT DETECTED`, `SPEC UP TO DATE`, or `SYNC REQUIRED`, with links to drifting Jira epics. |
+| **Risk Radar Command Center** | `jira:projectPage` | Readiness Hero (`SHIP`/`CAUTION`/`HOLD`, score delta strip, optimal **Path to Green**, 1-click **Issue Release Passport**), **Risk Register** (with **Draft Runbook in Confluence** & Task/Alert modals), **Analytics & Trends** (Predictive Release Forecast, AI Release Pre-Mortem, SHA-256 Audit Ledger), **Blast Radius** (inline counterfactual What-If simulator, Shadow Dependencies + 1-click **Promote to Jira Link**), and **Rules & Settings** (`R01–R10` + Gate Policy). |
+| **Portfolio & Interactive Topology** | `jira:globalPage` | Zero-egress static Custom UI SVG dependency graph (`static/topology-map`), Org KPI strip, **Sync All Projects**, **Org-Wide Bottleneck Leaderboard**, live Red→Green **Simulate Path to Green on Map**, 1-click Shadow Link promotion, and **Portfolio Release Risk Matrix**. |
+| **Issue Risk & Cross-Project Leverage** | `jira:issuePanel` | Shows bidirectional downstream blast radius, cross-project leverage points (`+X` portfolio pts), Teamwork Graph backup owners/goals/PRs, and issue-scoped risks inside Jira issues. |
+| **Release Readiness Radar** | `jira:dashboardGadget` | Compact Jira Dashboard widget with live project switcher and top gate blockers. |
+| **Spec Freshness & AI Drift Byline** | `confluence:contentBylineItem` / `contentAction` | Checks Confluence spec staleness (`DRIFT DETECTED`) and runs `@forge/llm` **Audit Semantic Drift** + **Append Sync Update to Page**. |
+| **Confluence `/risk radar` Live Macro** | `macro` | Embeddable live Readiness Gate & shortest **Path to Green** block inside Confluence release pages (`config: true`). |
 
-### 3 Agentic & MCP surfaces
+### Autonomous Governance, Native AI & Agentic Surfaces
 
-- **Rovo Agent (`Risk Radar`):** Four actions—`ask-risk-radar`, `get_release_readiness`, `analyze_blast_radius`, and `create_mitigation_task` (`actionVerb: CREATE` with explicit user confirmation before creating & linking a Jira Task).
-- **Rovo Skill (`Release Readiness Gate`):** Packaged at [`src/skills/release-readiness-gate/SKILL.md`](src/skills/release-readiness-gate/SKILL.md) so Rovo Studio custom agents can reuse the gate workflow.
-- **Atlassian MCP (`Risk Radar MCP`) + IDE Skill:** Exposes four MCP tools (`get_risk_report`, `get_release_readiness`, `analyze_blast_radius`, `list_monitored_projects`) paired with [`skills/risk-radar-release-gate/SKILL.md`](skills/risk-radar-release-gate/SKILL.md) for Cursor, Claude Code, and Windsurf pre-merge checks.
+- **Jira Workflow Release Gate (`jira:workflowValidator`):** Zero-config transition guard (`risk-radar-gate-check`) enforcing per-project `HOLD` / threshold policy with fail-open safety on unsynced projects and audited Break-Glass label overrides (`release-ledger` SHA-256 hash chain).
+- **Jira Automation (`automation:actionProvider`):** Two native actions (`auto-eval-readiness`, `auto-blast-radius`) exporting Smart Values (`readinessScore`, `readinessVerdict`, `pathToGreenSummary`, `downstreamCount`, `impactedTeams`) into no-code Jira Automation rules.
+- **Native Forge LLM (`llm` / `@forge/llm` GA):** Powers **Release Pre-Mortem**, **Semantic Spec Drift Auditor**, **Runbook Auto-Drafts**, and **Signed Release Passports** inside Atlassian's cloud runtime with Zod schema validation and deterministic fallbacks.
+- **7-Action Rovo Agent (`Risk Radar`):** `ask-risk-radar`, `get_release_readiness`, `analyze_blast_radius`, `simulate_path_to_green`, `audit_spec_drift`, `create_mitigation_task`, and `publish_release_passport` + reusable **`rovo:skill`** ([`src/skills/release-readiness-gate/SKILL.md`](src/skills/release-readiness-gate/SKILL.md)).
+- **7-Tool Atlassian MCP (`Risk Radar MCP`) + IDE Skill:** `get_risk_report`, `get_release_readiness`, `analyze_blast_radius`, `list_monitored_projects`, `evaluate_change_risk`, `simulate_path_to_green`, and `create_mitigation_task` paired with [`skills/risk-radar-release-gate/SKILL.md`](skills/risk-radar-release-gate/SKILL.md).
 
 ---
 
-## Architecture & Risk Rules
+## Architecture & 10 Deterministic Risk Rules
 
 ![Cross-Project Risk Radar Architecture Blueprint](assets/diagrams/architecture-blueprint.png)
 
-![Release Readiness Gate and 9 Deterministic Rules](assets/diagrams/readiness-scoring-matrix.png)
+![Release Readiness Gate and Deterministic Rules](assets/diagrams/readiness-scoring-matrix.png)
 
 <details>
-<summary>Mermaid source diagram (text version)</summary>
+<summary>Mermaid source diagram (v4.0 architecture)</summary>
 
 ```mermaid
 flowchart TB
-  J["Jira REST v3\nEpics, Children, 3-Hop Links,\nVersions, Project Discovery"] --> ING["Forge Ingestion & Event Triggers"]
-  C["Confluence REST v2\nSpaces, Pages & Labels"] --> ING
-  TWG["Teamwork Graph API (asUser)\nTeams, Page Owners, PRs & Deploys"] --> ING
-  ING --> ENG["Pure-TS 9-Rule Engine (R01-R09)\nReadiness Gate + Blast Radius"]
-  ENG --> KVS[("@forge/kvs\nrisk-snapshots · user-dismissals\n14-pt history · risk-config")]
-  KVS --> UI["5 Native UI Kit Surfaces"]
-  KVS --> ROVO["Rovo Agent + rovo:skill"]
-  KVS --> MCP["4-Tool Atlassian MCP"]
+  J["Jira REST v3\nEpics, ADF Shadow Refs, 3-Hop Links,\nVersions, Issue Webhooks"] --> ING["Forge Ingestion, Shadow Discovery\n& Cross-Project Fan-Out"]
+  C["Confluence REST v2\nSpaces, Pages, Labels & Drift Check"] --> ING
+  TWG["Teamwork Graph API (asUser)\nTeams, Workload, PRs, Goals & Deploys"] --> ING
+  ING --> ENG["Pure-TS 10-Rule Engine (R01-R10)\nSimulator, Forecast & Blast Radius"]
+  ENG --> KVS[("@forge/kvs\nrisk-snapshots · release-ledger (SHA-256)\nuser-dismissals · history · risk-config")]
+  KVS --> UI["6 UI Surfaces\n(UI Kit + Zero-Egress SVG Topology)"]
+  KVS --> GOV["jira:workflowValidator\n+ automation:actionProvider"]
+  KVS --> AI["Native @forge/llm + 7-Action Rovo\n+ 7-Tool Atlassian MCP"]
 ```
 
 </details>
 
-All nine rules live in [`src/risk/rules/`](src/risk/rules/) as pure TypeScript functions with zero `@forge/*` runtime imports:
+All ten rules live in [`src/risk/rules/`](src/risk/rules/) as pure TypeScript functions with zero `@forge/*` runtime imports:
 
 | Rule | Category | What triggers it | Default severity |
 |---|---|---|---|
@@ -146,30 +149,30 @@ All nine rules live in [`src/risk/rules/`](src/risk/rules/) as pure TypeScript f
 | **R07** | `scope_creep` | Child issues under an active epic grew `>50%` over 14 days without matching assignee growth | Medium |
 | **R08** | `untested_integration` | Cross-project dependency with no shared integration-test signal or Confluence test plan | Medium |
 | **R09** | `team_ownership_gap` | Teamwork Graph shows no owning Atlassian Team for an active cross-project space, or unowned cross-team handoffs | Medium / High |
+| **R10** | `cross_team_bottleneck` | Same contributor overloaded across multiple projects, or cross-project blocker threatens active Atlassian Goals | High |
 
 ---
 
 ## Design notes & tradeoffs
 
-A few practical decisions shaped how this app is built:
-
-1. **Keeping the rules engine Forge-free:** `src/risk/` has zero `@forge/*` dependencies. Every rule, readiness score calculation, and cycle-safe blast radius traversal runs directly under Node/Vitest in milliseconds without mocking cloud storage or HTTP layers.
-2. **Working around `asUser()` Teamwork Graph limits:** `api.asUser().requestTeamworkGraph` only works during interactive user calls (not background `asApp()` triggers), and Atlassian's GraphQL gateway enforces `[company]_[operation]` names and Relay union inline fragments. Interactive syncs populate Teamwork Graph context (`riskradar_*` queries) and cache it in `@forge/kvs` so background recomputes, Rovo, and MCP all read consistent data.
-3. **Native fallbacks when CI isn't connected:** Many Jira sites don't have Bitbucket Pipelines wired up yet. Rather than letting `R03` and `R04` go silent, both rules fall back to Jira `projectVersions` (`fixVersions` + release dates) and Confluence spaces automatically.
-4. **Resolving Forge 422s & 25s resolver limits on large sites:** On our test tenant (22 Jira projects), syncing too many projects sequentially hit Forge's 25-second resolver timeout. We parallelized Confluence label fetches, added a 15-second soft budget with prioritized 4-project batches (`PLAT`, `MOBL`, `MPLAT`, `SECOPS` first), and declared every snapshot field explicitly in `manifest.yml`'s `risk-snapshots` entity schema.
+1. **Keeping the rules, simulator, and forecast engines Forge-free:** `src/risk/` has zero `@forge/*` dependencies. Every rule (`R01–R10`), shadow dependency extractor, counterfactual Path-to-Green search, release forecast, and cycle-safe blast radius traversal runs in Node/Vitest in milliseconds.
+2. **Staying 100% Runs on Atlassian Eligible with rich UI & AI:** Interactive topology visualization uses a zero-egress `esbuild`-bundled SVG Custom UI (`static/topology-map`) with `view.theme.enable()`, while AI Pre-Mortems and Semantic Spec Drift use native Forge `@forge/llm` (lazily imported at runtime so CLI/unit tests never touch `__getRuntime()`)—preserving zero third-party egress.
+3. **Working around `asUser()` Teamwork Graph & workflow validator constraints:** `api.asUser().requestTeamworkGraph` only executes during interactive calls, so syncs cache Teamwork Graph teams, workloads, PRs, and Goals in `@forge/kvs`. Similarly, `jira:workflowValidator` reads per-project policy from KVS (configured in **Rules & Settings**) and inspects both `modifiedFields.labels` and Jira REST labels for Break-Glass overrides.
+4. **Resolving Forge 422s & 25s resolver limits on large sites:** Batched `syncAllProjects` (4-project prioritized chunks with a 15-second soft budget), strict Confluence XHTML escaping (`escapeConfluenceXhtml`), optimistic `version.number + 1` updates, and explicit `risk-snapshots` + `release-ledger` entity schemas in `manifest.yml` keep large-tenant syncs reliable.
 
 ---
 
 ## Running locally & deploying
 
 ### Prerequisites
-- Node.js 22.x (Forge CLI warns on newer Node versions)
+- Node.js 22.x (Forge CLI prints a harmless warning on newer Node versions)
 - `@forge/cli` installed and logged in (`forge login`)
 
 ### Local verification
 
 ```bash
 npm ci
+npm run build:topology
 npm run typecheck
 npm run lint
 npm test
@@ -184,16 +187,16 @@ forge deploy -e production
 forge eligibility -e production
 ```
 
-Install on your own Jira + Confluence site:
+Upgrade an existing installation (required when approving the `llm` and Confluence write scopes) or install fresh on Jira + Confluence:
 
 ```bash
-forge install -e production --product jira --site your-site.atlassian.net --non-interactive --confirm-scopes
-forge install -e production --product confluence --site your-site.atlassian.net --non-interactive --confirm-scopes
+forge install -e production --upgrade --confirm-scopes --non-interactive --site your-site.atlassian.net --product jira
+forge install -e production --upgrade --confirm-scopes --non-interactive --site your-site.atlassian.net --product confluence
 ```
 
 ### Seed a live cross-project demo scenario (optional)
 
-[`scripts/seed-demo.mjs`](scripts/seed-demo.mjs) creates an overdue release version, single-owner epics, a 3-hop unassigned blocker chain, and a linked Confluence ADR via Jira/Confluence REST APIs:
+[`scripts/seed-demo.mjs`](scripts/seed-demo.mjs) creates an overdue release version, single-owner epics, a 3-hop unassigned blocker chain, an unlinked **Shadow Dependency** mention in Jira ADF, and a contradicting Confluence ADR for instant AI Semantic Drift demos:
 
 ```bash
 node scripts/seed-demo.mjs --dry-run
@@ -201,15 +204,16 @@ npm run seed:demo
 ```
 
 ### Try Rovo & IDE MCP
-- **Rovo Chat:** Select **Risk Radar** and ask *"Can we ship MOBL right now?"* or *"Create a mitigation task for the top risk in MOBL"*.
+- **Rovo Chat:** Select **Risk Radar** and ask *"Can we ship MOBL right now?"*, *"What's the shortest path to get MOBL to SHIP?"*, or *"Publish a signed Release Passport for MOBL"*.
 - **IDE MCP:** Enable **Risk Radar MCP** in **Atlassian Administration → Apps → Connected apps**, connect to `https://mcp.atlassian.com/forge/dea559b2-e6f0-41f6-b50a-a3928c607f86`, and load [`skills/risk-radar-release-gate/SKILL.md`](skills/risk-radar-release-gate/SKILL.md).
 
 ---
 
 ## Privacy, security & support
 
-- **Runs on Atlassian Eligible:** Verified with `forge eligibility -e production` (zero external compute servers, zero outbound web egress).
-- **Per-user isolation:** Acknowledgments and dismissals are keyed by `context.accountId` inside `user-dismissals`. Jira Tasks and comments only run via `api.asUser()` after explicit user confirmation.
+- **Runs on Atlassian Eligible:** Verified with `forge eligibility -e production` (zero external compute servers, zero outbound web egress, native `@forge/llm`).
+- **Tamper-evident release ledger:** Break-Glass workflow overrides and signed Release Passports are linked via SHA-256 hash chains in `release-ledger`.
+- **Per-user isolation:** Acknowledgments and dismissals are keyed by `context.accountId` inside `user-dismissals`. Jira Tasks, links, comments, and Confluence pages only write after explicit user confirmation.
 - **Docs:** [PRIVACY.md](PRIVACY.md) · [SUPPORT.md](SUPPORT.md) · [SECURITY.md](SECURITY.md) · [LICENSE](LICENSE)
 
 ---
@@ -217,28 +221,35 @@ npm run seed:demo
 ## Project structure
 
 ```text
-├── .github/workflows/ci.yml        # Typecheck, ESLint, Vitest CI
+├── .github/workflows/ci.yml        # Topology build, Typecheck, ESLint, Vitest CI
 ├── assets/
 │   ├── diagrams/                   # High-DPI hero showcase, architecture blueprint & scoring matrix
 │   ├── marketplace/                # App icon (144x144) & hero banner (1840x900)
-│   └── screenshots/                # 9 live production screenshots (all 5 UI Kit surfaces + Rovo)
+│   └── screenshots/                # Live production screenshots across Atlassian surfaces
 ├── docs/                           # Architecture & Forge API documentation
 ├── fixtures/                       # Deterministic JSON fixtures for offline tests & Demo Scenario
-├── scripts/seed-demo.mjs           # 1-command Jira + Confluence demo seeder
+├── scripts/
+│   ├── build-topology.mjs          # Zero-egress esbuild bundler for static Custom UI canvas
+│   └── seed-demo.mjs               # 1-command Jira + Confluence + Shadow Dependency demo seeder
 ├── skills/                         # Open-source IDE Agent Skill (Cursor / Claude / Windsurf)
+├── static/topology-map/            # Zero-egress Interactive SVG Topology + Portfolio UI
 ├── src/
 │   ├── functions/
-│   │   ├── ingestion/              # Jira, Confluence, Teamwork Graph client & sync pipeline
-│   │   ├── mcp/                    # Atlassian MCP handlers
-│   │   ├── rovo/                   # Rovo Agent actions
-│   │   └── triggers/               # Daily auto-discovered recompute + 30d cleanup
-│   ├── resolvers/                  # UI Kit resolvers & Jira remediation writes
-│   ├── risk/                       # Pure-TS 9-rule engine, Readiness Gate & Blast Radius
+│   │   ├── ai/                     # Lazy @forge/llm client + Zod validation + fallbacks
+│   │   ├── automation/             # Jira Automation actionProvider (Smart Values)
+│   │   ├── confluence/             # XHTML-safe Confluence Passport, Runbook & Spec Sync writes
+│   │   ├── ingestion/              # Jira, Confluence, Teamwork Graph & fan-out webhook sync
+│   │   ├── mcp/                    # 7 Atlassian MCP tool handlers
+│   │   ├── rovo/                   # 7 Rovo Agent actions
+│   │   ├── triggers/               # Daily auto-discovered recompute + 30d cleanup
+│   │   └── validators/             # Zero-config Jira Workflow Release Gate validator
+│   ├── resolvers/                  # UI resolvers, simulation, promotion & Confluence triggers
+│   ├── risk/                       # Pure-TS R01-R10 engine, Shadow Deps, Simulator & Forecast
 │   ├── skills/                     # Forge rovo:skill (SKILL.md)
-│   ├── storage/                    # @forge/kvs KV, Entities & 14-point readiness history
+│   ├── storage/                    # @forge/kvs KV, Entities, Org Graph & SHA-256 Release Ledger
 │   ├── types/                      # Shared TypeScript interfaces
-│   └── ui/                         # 5 native UI Kit surfaces
-└── manifest.yml                    # Forge modules, entities, triggers & granular scopes
+│   └── ui/                         # Native UI Kit surfaces (Dashboard, Issue, Gadget, Byline, Macro)
+└── manifest.yml                    # Forge modules, entities, triggers, llm & granular scopes
 ```
 
 More docs: [docs/README.md](docs/README.md) · [Architecture](docs/architecture/architecture.md) · [Forge & APIs](docs/architecture/forge-and-apis.md)

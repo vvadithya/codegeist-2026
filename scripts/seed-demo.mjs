@@ -63,13 +63,15 @@ function buildPlan(projects) {
       titlePrefix: 'ADR: Mobile & Gateway Architecture',
       remoteLinkedTo: 'P1-PRIMARY',
     },
+    shadowDependency: p2 ? { from: 'P1-SECOND', unlinkedTarget: 'P2-BLOCKER' } : null,
     expectedSignals: [
       'R03 Release Drift: v2.4.0 overdue by 7 days while P1 epics remain active',
       'R04 Missing Runbook: active release target with zero Confluence pages labeled "runbook"',
-      'R05 Single Point of Failure: 100% of seeded active P1 epics owned by 1 assignee',
+      'R05 Single Point of Failure + R10 Cross-Team Bottleneck: 100% of active P1 epics & cross-team dependencies owned by 1 contributor',
       ...(p2 ? ['R01 Orphaned Dependency + R08 Untested Integration: cross-project dependency on unassigned P2/P3 blocker'] : []),
+      ...(p2 ? ['Shadow Dependency Discovery: P1-SECOND ADF description cites P2-BLOCKER without a formal Jira issueLink (1-click Promote ready)'] : []),
       ...(p2 && p3 ? ['R06 Blocked Critical Path + Critical Blast Radius: 3-hop chain P3 -> P2 -> P1 -> P1-SECOND/P2-DOWNSTREAM'] : []),
-      'Confluence Content Byline + R02 Stale Spec ready via linked ADR page',
+      'Confluence Content Byline + R02 Stale Spec + AI Semantic Spec Drift ready via contradicting ADR claims',
     ],
   };
 }
@@ -261,7 +263,11 @@ async function seedConfluenceAdr(primaryEpicKey, projectKeys) {
   let page = existingPages.ok ? existingPages.json?.results?.[0] : null;
 
   if (!page) {
-    const bodyValue = `<p>Architecture Decision Record covering <strong>${primaryEpicKey}</strong> and downstream release readiness across ${projectKeys.join(', ')}.</p><p>Status: Needs spec sync after recent gateway token changes.</p>`;
+    const bodyValue = [
+      `<p>Architecture Decision Record covering <strong>${primaryEpicKey}</strong> and downstream release readiness across ${projectKeys.join(', ')}.</p>`,
+      `<p><strong>Authentication &amp; Token Contract (Outdated Spec):</strong> Mobile Checkout v2.4 authenticates directly via legacy HMAC-SHA1 static API keys stored in the mobile keychain with 30-day manual rotation. No OAuth2 API Gateway v3 token migration or zero-trust secret rotation policy is required for v2.4.</p>`,
+      `<p>Status: Needs semantic spec sync against active Gateway &amp; SecOps Jira epics.</p>`,
+    ].join('');
     const createRes = await atlassianRequest('/wiki/api/v2/pages', {
       method: 'POST',
       body: JSON.stringify({
@@ -372,6 +378,21 @@ async function main() {
   }
 
   const primaryKey = createdByAlias['P1-PRIMARY'];
+  const p1SecondKey = createdByAlias['P1-SECOND'];
+  const p2BlockerKey = createdByAlias['P2-BLOCKER'];
+  if (p1SecondKey && p2BlockerKey) {
+    const shadowText = `Depends on ${p2BlockerKey} token rotation contract before offline queue refresh can ship — tracked informally here, not yet formally linked in Jira.`;
+    const shadowRes = await atlassianRequest(`/rest/api/3/issue/${encodeURIComponent(p1SecondKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ fields: { description: adfParagraph(shadowText) } }),
+    });
+    if (shadowRes.ok) {
+      console.log(`  ✓ Seeded Shadow Dependency mention in ${p1SecondKey} -> ${p2BlockerKey} (unlinked in Jira)`);
+    } else {
+      console.warn(`  ! Could not update ${p1SecondKey} description for shadow dependency (HTTP ${shadowRes.status})`);
+    }
+  }
+
   if (primaryKey) {
     console.log(`\n4. Adding child tasks under ${primaryKey}...`);
     const { taskType } = issueTypesCache.get(p1);

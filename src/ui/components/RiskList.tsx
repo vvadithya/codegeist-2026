@@ -15,6 +15,7 @@ interface RiskListProps {
   onDismiss: (id: string) => void;
   onAcknowledge: (id: string) => void;
   onOpenRemediation?: (risk: Risk, mode: Exclude<RemediationMode, null>) => void;
+  onDraftRunbook?: (risk: Risk) => void;
   onPreviewDemo?: () => void;
   isAcknowledging: (id: string) => boolean;
 }
@@ -26,6 +27,7 @@ export const RiskList = memo(function RiskList({
   onDismiss,
   onAcknowledge,
   onOpenRemediation,
+  onDraftRunbook,
   onPreviewDemo,
   isAcknowledging,
 }: RiskListProps) {
@@ -63,6 +65,7 @@ export const RiskList = memo(function RiskList({
           onDismiss={() => onDismiss(risk.id)}
           onAcknowledge={() => onAcknowledge(risk.id)}
           onOpenRemediation={onOpenRemediation}
+          onDraftRunbook={onDraftRunbook}
           isAcknowledging={isAcknowledging(risk.id)}
         />
       ))}

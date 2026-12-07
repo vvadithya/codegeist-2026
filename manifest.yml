@@ -8,9 +8,8 @@ modules:
         function: dashboard-resolver
   jira:globalPage:
     - key: risk-radar-portfolio
-      title: Risk Radar Portfolio
-      resource: portfolio
-      render: native
+      title: Risk Radar Portfolio & Topology
+      resource: topology-map
       resolver:
         function: dashboard-resolver
   jira:issuePanel:
@@ -48,30 +47,59 @@ modules:
       viewportSize: medium
       resolver:
         function: dashboard-resolver
+  jira:workflowValidator:
+    - key: risk-radar-gate-check
+      name: Risk Radar Release Readiness Gate
+      description: Blocks Jira workflow transitions when the project readiness verdict is HOLD (unless Break-Glass override label is applied and audited).
+      function: release-gate-validator
+  automation:actionProvider:
+    - key: risk-radar-automation
+      actions:
+        - auto-eval-readiness
+        - auto-blast-radius
   rovo:agent:
     - key: risk-radar-agent
       name: Risk Radar
       description: Release readiness gate, blast-radius analyzer, and cited cross-project risk assistant.
       prompt: |
         Use get_release_readiness when asked if a project can ship or what its readiness score/verdict is.
+        Use simulate_path_to_green when asked how to unblock a release, what fixes are fastest, or how to reach SHIP.
         Use analyze_blast_radius when asked what breaks or who is impacted if an issue/epic slips.
+        Use audit_spec_drift when asked whether a Confluence spec or ADR contradicts active Jira epics.
         Use ask-risk-radar for risk filtering, portfolio questions, or explaining specific risk IDs.
         Use create_mitigation_task ONLY when the user asks to create a Jira mitigation task for a specific riskId.
+        Use publish_release_passport ONLY when the user asks to publish a signed Release Passport or Runbook draft to Confluence.
         Preserve exact evidence links, risk IDs, readiness verdicts, and live vs sample labels. Never invent data.
       conversationStarters:
         - Can we ship MOBL right now?
-        - What breaks if MOBL-2 slips?
-        - Show critical and high risks across all projects
-        - Create a mitigation task for the top risk in MOBL
+        - What's the shortest path to get MOBL to SHIP?
+        - Audit spec drift on our stale ADRs
+        - Publish a signed Release Passport for MOBL
       actions:
         - ask-risk-radar
         - get_release_readiness
         - analyze_blast_radius
+        - simulate_path_to_green
+        - audit_spec_drift
         - create_mitigation_task
+        - publish_release_passport
+  llm:
+    - key: risk-radar-llm
+      model:
+        - claude
+  macro:
+    - key: risk-radar-macro
+      resource: release-macro
+      render: native
+      resolver:
+        function: dashboard-resolver
+      title: Risk Radar Release Gate
+      description: Live cross-project SHIP/CAUTION/HOLD readiness gate and shortest Path to Green embedded in Confluence.
+      config: true
   rovo:skill:
     - key: release-readiness-gate-skill
       name: Release Readiness Gate
-      description: Evaluates SHIP/CAUTION/HOLD readiness, downstream blast radius, and risk mitigation across Jira, Confluence, and Teamwork Graph.
+      description: Evaluates SHIP/CAUTION/HOLD readiness, downstream blast radius, shortest path-to-green, and risk mitigation across Jira, Confluence, and Teamwork Graph.
       source:
         dir: src/skills/release-readiness-gate
   rovo:mcp:
@@ -82,6 +110,9 @@ modules:
         - get_release_readiness
         - analyze_blast_radius
         - list_monitored_projects
+        - evaluate_change_risk
+        - simulate_path_to_green
+        - create_mitigation_task
   action:
     - key: ask-risk-radar
       name: Ask Risk Radar
@@ -183,6 +214,180 @@ modules:
       function: risk-radar-projects
       actionVerb: GET
       description: List all monitored Jira projects with their Release Readiness scores, SHIP/CAUTION/HOLD verdicts, and risk counts.
+    - key: simulate_path_to_green
+      name: Simulate path to green
+      function: risk-radar-simulate
+      actionVerb: GET
+      description: Compute the minimal counterfactual sequence of fixes or descopes to move a project to SHIP or CAUTION.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Jira project key such as MOBL or PLAT. Omit to pick the primary project.
+        targetVerdict:
+          title: Target verdict
+          type: string
+          required: false
+          description: Target readiness verdict (SHIP or CAUTION). Defaults to SHIP.
+    - key: evaluate_change_risk
+      name: Evaluate pre-merge change risk
+      function: risk-radar-change-gate
+      actionVerb: GET
+      description: Evaluate pre-merge PR/branch risk (ALLOW/WARN/BLOCK), downstream blast radius, Shadow Dependencies, stale specs, and copy-ready PR Risk Markdown.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Target Jira project key (inferred from issueKeys or branchName if omitted).
+        issueKeys:
+          title: Referenced Jira issue keys
+          type: string
+          required: false
+          description: Comma-separated Jira issue keys referenced by this change (e.g. "MOBL-5, PLAT-12").
+        changedPaths:
+          title: Changed file paths
+          type: string
+          required: false
+          description: Optional comma-separated list of modified repository file paths.
+        branchName:
+          title: Git branch name
+          type: string
+          required: false
+          description: Active branch name such as feat/MOBL-5-checkout.
+        targetVersion:
+          title: Target release version
+          type: string
+          required: false
+          description: Target release or fixVersion such as v2.4.
+    - key: auto-eval-readiness
+      name: Evaluate Release Readiness Gate
+      function: auto-eval-readiness-fn
+      actionVerb: GET
+      description: Evaluates Risk Radar SHIP/CAUTION/HOLD verdict, score, and shortest Path to Green for Jira Automation.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Jira project key such as MOBL or PLAT.
+      outputs:
+        projectKey:
+          description: Evaluated Jira project key
+          type: string
+          nullable: false
+        verdict:
+          description: Release readiness verdict (SHIP, CAUTION, or HOLD)
+          type: string
+          nullable: false
+        score:
+          description: Deterministic readiness score (0-100)
+          type: integer
+          nullable: false
+        blockingCount:
+          description: Number of critical or high blocking risks
+          type: integer
+          nullable: false
+        topBlocker:
+          description: Primary gate blocker summary
+          type: string
+          nullable: false
+        pathToGreenSummary:
+          description: Recommended shortest Path to Green steps
+          type: string
+          nullable: false
+      outputContext:
+        entityName: readiness
+        outputType: OBJECT
+        outputDomain: jira
+    - key: auto-blast-radius
+      name: Analyze Issue Blast Radius
+      function: auto-blast-radius-fn
+      actionVerb: GET
+      description: Computes cross-project downstream dependents, affected projects, and Teamwork Graph teams for Jira Automation.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: Jira issue or epic key such as LEO-9 or MOBL-5.
+      outputs:
+        issueKey:
+          description: Evaluated Jira issue key
+          type: string
+          nullable: false
+        impactLevel:
+          description: Blast radius impact severity (CRITICAL, HIGH, MEDIUM, LOW)
+          type: string
+          nullable: false
+        directCount:
+          description: Number of direct downstream dependents
+          type: integer
+          nullable: false
+        transitiveCount:
+          description: Number of transitive downstream dependents
+          type: integer
+          nullable: false
+        affectedProjects:
+          description: Comma-separated affected Jira project keys
+          type: string
+          nullable: false
+        affectedTeams:
+          description: Comma-separated Teamwork Graph teams
+          type: string
+          nullable: false
+      outputContext:
+        entityName: blastRadius
+        outputType: OBJECT
+        outputDomain: jira
+    - key: audit_spec_drift
+      name: Audit semantic spec drift
+      function: risk-radar-spec-audit
+      actionVerb: GET
+      description: Compare a Confluence spec/ADR against active Jira delivery epics to detect semantic drift.
+      inputs:
+        contentId:
+          title: Confluence page ID
+          type: string
+          required: false
+          description: Optional Confluence page ID to inspect live.
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Jira project key such as MOBL or PLAT.
+    - key: publish_release_passport
+      name: Publish Confluence Release Passport or Runbook
+      function: risk-radar-passport
+      actionVerb: CREATE
+      description: Publish a SHA-256 signed Go/No-Go Release Passport or Production Runbook draft to Confluence after user confirmation.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: Jira project key such as MOBL or PLAT.
+        mode:
+          title: Artifact mode
+          type: string
+          required: false
+          description: Either "passport" (default) or "runbook".
+        fixVersion:
+          title: Target version
+          type: string
+          required: false
+          description: Optional fixVersion name such as v2.4.
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: false
+          description: Optional target Confluence space key.
+        justification:
+          title: Release sign-off note
+          type: string
+          required: false
+          description: Optional summary note recorded in the SHA-256 Release Ledger.
   trigger:
     - key: jira-issue-evt
       function: jira-issue-updated
@@ -211,24 +416,40 @@ modules:
       handler: functions/mcp/getRiskReport.handler
     - key: risk-radar-projects
       handler: functions/mcp/listMonitoredProjects.handler
+    - key: risk-radar-simulate
+      handler: functions/rovo/simulatePathToGreen.handler
+    - key: risk-radar-change-gate
+      handler: functions/mcp/evaluateChangeRisk.handler
     - key: jira-issue-updated
       handler: functions/ingestion/jiraIssueUpdated.handler
     - key: confluence-page-updated
       handler: functions/ingestion/confluencePageUpdated.handler
     - key: nightly-recompute
       handler: functions/triggers/nightlyRiskRecompute.handler
+    - key: release-gate-validator
+      handler: functions/validators/releaseGateValidator.handler
+    - key: auto-eval-readiness-fn
+      handler: functions/automation/evaluateReleaseGate.evaluateReadinessHandler
+    - key: auto-blast-radius-fn
+      handler: functions/automation/evaluateReleaseGate.analyzeBlastRadiusHandler
+    - key: risk-radar-spec-audit
+      handler: functions/rovo/auditSpecDrift.handler
+    - key: risk-radar-passport
+      handler: functions/rovo/publishReleasePassport.handler
 
 resources:
   - key: dashboard
     path: src/ui/index.tsx
-  - key: portfolio
-    path: src/ui/portfolio/index.tsx
   - key: issue-panel
     path: src/ui/issuePanel/index.tsx
   - key: gadget
     path: src/ui/gadget/index.tsx
   - key: spec-byline
     path: src/ui/confluence/index.tsx
+  - key: release-macro
+    path: src/ui/confluence/macroIndex.tsx
+  - key: topology-map
+    path: static/topology-map/dist
 
 permissions:
   scopes:
@@ -237,8 +458,10 @@ permissions:
     - write:jira-work
     - read:jira-user
     - read:page:confluence
+    - write:page:confluence
     - read:space:confluence
     - read:label:confluence
+    - write:label:confluence
     - read:confluence-content.summary
     - read:graph:issue:jira
     - read:graph:project:jira
@@ -287,3 +510,25 @@ app:
           - name: by-project
             range:
               - projectKey
+      - name: release-ledger
+        attributes:
+          id: { type: string }
+          projectKey: { type: string }
+          eventType: { type: string }
+          timestamp: { type: string }
+          score: { type: integer }
+          verdict: { type: string }
+          actorAccountId: { type: string }
+          issueKey: { type: string }
+          fixVersion: { type: string }
+          justification: { type: string }
+          confluencePageUrl: { type: string }
+          blockingRiskIds: { type: any }
+          prevHash: { type: string }
+          entryHash: { type: string }
+        indexes:
+          - name: by-project
+            partition:
+              - projectKey
+            range:
+              - timestamp
