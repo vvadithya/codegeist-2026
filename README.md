@@ -1,5 +1,3 @@
-![Cross-Project Risk Radar](assets/diagrams/readme-hero-banner.png)
-
 # Cross-Project Risk Radar
 
 A native Atlassian Forge app for software teams that turns scattered Jira dependencies, Confluence specs, release versions, and Teamwork Graph ownership into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness score—inside Jira, Confluence, Rovo Chat, and IDE coding agents.
@@ -112,13 +110,6 @@ Impact-colored hotspot bars paired with a step-by-step multi-hop dependency casc
 
 ## Architecture & Risk Rules
 
-![Cross-Project Risk Radar Architecture](assets/diagrams/architecture-overview.png)
-
-![Release Readiness Gate and 9 Deterministic Rules](assets/diagrams/readiness-gate-rules.png)
-
-<details>
-<summary>Mermaid source diagram (text version)</summary>
-
 ```mermaid
 flowchart TB
   J["Jira REST v3\nEpics, Children, 3-Hop Links,\nVersions, Project Discovery"] --> ING["Forge Ingestion & Event Triggers"]
@@ -130,8 +121,6 @@ flowchart TB
   KVS --> ROVO["Rovo Agent + rovo:skill"]
   KVS --> MCP["4-Tool Atlassian MCP"]
 ```
-
-</details>
 
 All nine rules live in [`src/risk/rules/`](src/risk/rules/) as pure TypeScript functions with zero `@forge/*` runtime imports:
 
@@ -219,7 +208,6 @@ npm run seed:demo
 ```text
 ├── .github/workflows/ci.yml        # Typecheck, ESLint, Vitest CI
 ├── assets/
-│   ├── diagrams/                   # Editorial hero banner, architecture diagram & readiness gate visual
 │   ├── marketplace/                # App icon (144x144) & hero banner (1840x900)
 │   └── screenshots/                # 9 live production screenshots (all 5 UI Kit surfaces + Rovo)
 ├── docs/                           # Architecture & Forge API documentation
