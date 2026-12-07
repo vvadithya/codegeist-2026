@@ -9,7 +9,8 @@ A native Atlassian Forge app for software teams that turns scattered Jira depend
 ![Forge Lint: 0 warnings](https://img.shields.io/badge/Forge_Lint-0_warnings-2ea44f)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
-![Repo Views](https://komarev.com/ghpvc/?username=vvadithya-codegeist-2026&label=Views&color=0052CC&style=flat)
+
+<p><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2Fvvadithya%2Fcodegeist-2026&label=REPOSITORY%20VIEWS&labelColor=%2316243D&countColor=%230052CC&style=for-the-badge" height="34" alt="Repository Views" /></p>
 
 > Built for **Codegeist 2026** (*Apps for Software Teams* · *"Build with context. Ship with confidence."*).  
 > Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v3.9.0`
