@@ -177,9 +177,8 @@ npm run seed:demo
 ├── assets/
 │   ├── marketplace/                # App icon (144x144) & hero banner (1840x900)
 │   └── screenshots/                # Live production screenshots (all 5 surfaces + Rovo)
-├── docs/                           # Architecture, competition rules, demo script & Devpost pack
+├── docs/                           # Architecture, winning execution plan, demo script & Devpost pack
 ├── fixtures/                       # Deterministic JSON fixtures for offline tests & Demo Scenario
-├── resources/winning-plan/         # Strategy notes, gap audit & technical blueprint
 ├── scripts/seed-demo.mjs           # 1-command Jira + Confluence demo seeder
 ├── skills/                         # Open-source IDE Agent Skill (Cursor / Claude / Windsurf)
 ├── src/
