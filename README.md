@@ -5,7 +5,7 @@
 A native Atlassian Forge app for software teams that turns scattered Jira dependencies (explicit and hidden "shadow" references), Confluence specs, Teamwork Graph ownership/goals, and release versions into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness gate, counterfactual **Path to Green** simulator, and tamper-evident release governance engine—inside Jira, Confluence, Jira Automation, Rovo Chat, and IDE coding agents.
 
 [![CI](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml)
-![Tests: 117 passing](https://img.shields.io/badge/Tests-117_passing-2ea44f)
+![Tests: 122 passing](https://img.shields.io/badge/Tests-122_passing-2ea44f)
 ![Forge Lint: 0 warnings](https://img.shields.io/badge/Forge_Lint-0_warnings-2ea44f)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
@@ -13,7 +13,7 @@ A native Atlassian Forge app for software teams that turns scattered Jira depend
 <p><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2Fvvadithya%2Fcodegeist-2026&label=REPOSITORY%20VIEWS&labelColor=%2316243D&countColor=%230052CC&style=for-the-badge" height="34" alt="Repository Views" /></p>
 
 > Built for **Codegeist 2026** (*Apps for Software Teams* · *"Build with context. Ship with confidence."*).  
-> Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v4.0.0` (`Runs on Atlassian` Eligible)
+> Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v4.2.0` (`Runs on Atlassian` Eligible)
 
 ---
 

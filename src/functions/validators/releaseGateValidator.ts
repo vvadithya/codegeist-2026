@@ -81,12 +81,14 @@ export async function handler(
     }
 
     const overrideTarget = policy.overrideLabel.trim().toLowerCase();
-    const modifiedLabels = extractLabelsFromModifiedFields(payload.modifiedFields);
-    let hasOverride = modifiedLabels.includes(overrideTarget);
-
-    if (!hasOverride) {
-      const existingLabels = await fetchIssueLabels(issueKey);
-      hasOverride = existingLabels.includes(overrideTarget);
+    let hasOverride = false;
+    if (overrideTarget.length > 0) {
+      const modifiedLabels = extractLabelsFromModifiedFields(payload.modifiedFields);
+      hasOverride = modifiedLabels.includes(overrideTarget);
+      if (!hasOverride) {
+        const existingLabels = await fetchIssueLabels(issueKey);
+        hasOverride = existingLabels.includes(overrideTarget);
+      }
     }
 
     const fromName = payload.transition?.from?.name || 'Current';

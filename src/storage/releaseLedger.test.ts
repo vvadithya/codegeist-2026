@@ -3,6 +3,8 @@ import {
   GENESIS_HASH,
   appendLedgerEntry,
   getProjectLedger,
+  persistLedgerEntry,
+  prepareLedgerEntry,
   verifyLedgerChain,
 } from './releaseLedger';
 
@@ -99,5 +101,32 @@ describe('SHA-256 releaseLedger', () => {
 
     expect(verification.valid).toBe(false);
     expect(verification.brokenAtId).toBe(ledger[0].id);
+  });
+
+  it('maintains strictly monotonic ordering on rapid back-to-back writes and two-phase prepare/persist', async () => {
+    const prepared = await prepareLedgerEntry({
+      projectKey: 'RAPID',
+      eventType: 'RELEASE_PASSPORT',
+      score: 90,
+      verdict: 'SHIP',
+      actorAccountId: 'acc-1',
+    });
+    expect(await getProjectLedger('RAPID')).toHaveLength(0);
+
+    await persistLedgerEntry(prepared);
+    const second = await appendLedgerEntry({
+      projectKey: 'RAPID',
+      eventType: 'BREAK_GLASS_OVERRIDE',
+      score: 45,
+      verdict: 'HOLD',
+      actorAccountId: 'acc-2',
+      issueKey: 'RAPID-9',
+    });
+
+    const ledger = await getProjectLedger('RAPID');
+    expect(ledger).toHaveLength(2);
+    expect(Date.parse(second.timestamp)).toBeGreaterThan(Date.parse(prepared.timestamp));
+    expect(second.prevHash).toBe(prepared.entryHash);
+    expect(verifyLedgerChain(ledger)).toEqual({ valid: true, checkedCount: 2 });
   });
 });

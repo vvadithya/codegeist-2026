@@ -74,15 +74,15 @@ export function detectCrossTeamBottleneck(context: R10Context): Risk[] {
     });
   }
 
-  // 2. Unresolved cross-project blockers threatening linked Atlassian Goals.
+  // 2. Unresolved cross-project blockers touching this project and threatening linked Atlassian Goals.
   const goals = teamworkGraph.projectGoals?.[normalizedProject] || [];
-  const blockingEdges = graphEdges.filter(
-    (edge) =>
-      edge.source.type === 'issue' &&
-      edge.target.type === 'issue' &&
-      (edge.relationship === 'blocks' || edge.relationship === 'depends_on') &&
-      edge.source.projectKey.toUpperCase() !== edge.target.projectKey.toUpperCase(),
-  );
+  const blockingEdges = graphEdges.filter((edge) => {
+    if (edge.source.type !== 'issue' || edge.target.type !== 'issue') return false;
+    if (edge.relationship !== 'blocks' && edge.relationship !== 'depends_on') return false;
+    const srcProj = edge.source.projectKey.toUpperCase();
+    const tgtProj = edge.target.projectKey.toUpperCase();
+    return srcProj !== tgtProj && (srcProj === normalizedProject || tgtProj === normalizedProject);
+  });
 
   if (goals.length > 0 && blockingEdges.length > 0 && activeProjectEpics.length > 0) {
     const primaryEpic = activeProjectEpics[0];

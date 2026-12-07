@@ -172,4 +172,63 @@ describe('publishArtifacts Confluence writers', () => {
     expect(passportRes.ledgerEntry.entryHash).toHaveLength(64);
     expect(passportRes.verification.valid).toBe(true);
   });
+
+  it('does not persist a phantom ledger entry when Confluence fails, validates contentId, and uses _links.base fallback', async () => {
+    await expect(
+      appendSpecSyncPatch({
+        contentId: '../bad',
+        summary: 'Test',
+        patchLines: [],
+      }),
+    ).rejects.toThrow('Invalid Confluence content ID');
+
+    userConfluenceMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.includes('/wiki/api/v2/spaces')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ results: [{ id: '9001', key: 'MOBL' }] }),
+        };
+      }
+      if (url.includes('/wiki/api/v2/pages') && init?.method === 'POST') {
+        return { ok: false, status: 500, text: async () => 'Confluence down' };
+      }
+      return { ok: false, status: 404, text: async () => 'Not found' };
+    });
+
+    await expect(
+      publishSignedReleasePassport({
+        projectKey: 'PLATFORM',
+        actorAccountId: 'acc-1',
+      }),
+    ).rejects.toThrow('HTTP 500');
+
+    const ledgerMap = entityRecords.get('release-ledger');
+    expect(ledgerMap ? ledgerMap.size : 0).toBe(0);
+
+    appJiraMock.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      json: async () => ({}),
+    });
+    userConfluenceMock.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url.includes('/wiki/api/v2/spaces')) {
+        return { ok: true, status: 200, json: async () => ({ results: [{ id: '9001', key: 'MOBL' }] }) };
+      }
+      if (url.includes('/wiki/api/v2/pages') && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: '909',
+            _links: { base: 'https://fallback-site.atlassian.net/wiki', webui: '/spaces/MOBL/pages/909' },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+
+    const draft = await publishRunbookDraft({ projectKey: 'MOBL' });
+    expect(draft.url).toBe('https://fallback-site.atlassian.net/wiki/spaces/MOBL/pages/909');
+  });
 });

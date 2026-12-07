@@ -88,15 +88,22 @@ export async function getProjectLedger(
 }
 
 /**
- * Appends a new SHA-256 hash-chained governance event to the project's release ledger.
+ * Builds and hashes a SHA-256 governance ledger entry without writing to storage yet.
+ * Useful when writing external artifacts (e.g. Confluence) before committing the entry.
  */
-export async function appendLedgerEntry(input: AppendLedgerInput): Promise<ReleaseLedgerEntry> {
+export async function prepareLedgerEntry(input: AppendLedgerInput): Promise<ReleaseLedgerEntry> {
   const projectKey = normalizeProjectKey(input.projectKey);
   const existing = await getProjectLedger(projectKey, 200);
   const prevHash =
     existing.length > 0 ? existing[existing.length - 1].entryHash : GENESIS_HASH;
 
-  const timestamp = input.timestamp || new Date().toISOString();
+  const lastTs = existing.length > 0 ? Date.parse(existing[existing.length - 1].timestamp) : 0;
+  const resolvedMs = input.timestamp
+    ? Date.parse(input.timestamp)
+    : Math.max(Date.now(), Number.isFinite(lastTs) ? lastTs + 1 : Date.now());
+  const timestamp = Number.isFinite(resolvedMs)
+    ? new Date(resolvedMs).toISOString()
+    : new Date().toISOString();
   const id = `${projectKey}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
   const unsigned: Omit<ReleaseLedgerEntry, 'entryHash'> = {
@@ -115,13 +122,26 @@ export async function appendLedgerEntry(input: AppendLedgerInput): Promise<Relea
     prevHash,
   };
 
-  const entry: ReleaseLedgerEntry = {
+  return {
     ...unsigned,
     entryHash: computeEntryHash(unsigned),
   };
+}
 
-  await kvs.entity<ReleaseLedgerEntry>(ENTITY_KEY).set(id, entry);
+/**
+ * Persists a prepared ledger entry into Forge Entity Storage.
+ */
+export async function persistLedgerEntry(entry: ReleaseLedgerEntry): Promise<ReleaseLedgerEntry> {
+  await kvs.entity<ReleaseLedgerEntry>(ENTITY_KEY).set(entry.id, entry);
   return entry;
+}
+
+/**
+ * Appends a new SHA-256 hash-chained governance event to the project's release ledger.
+ */
+export async function appendLedgerEntry(input: AppendLedgerInput): Promise<ReleaseLedgerEntry> {
+  const entry = await prepareLedgerEntry(input);
+  return persistLedgerEntry(entry);
 }
 
 /**

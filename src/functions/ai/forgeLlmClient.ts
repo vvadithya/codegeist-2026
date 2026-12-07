@@ -130,11 +130,12 @@ async function invokeClaudeJson<T>(
   schema: z.ZodType<T>,
   maxTokens = 850,
 ): Promise<T | null> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
   try {
     const { chat } = await import('@forge/llm');
-    const timeoutPromise = new Promise<null>((resolve) =>
-      setTimeout(() => resolve(null), LLM_TIMEOUT_MS),
-    );
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timerId = setTimeout(() => resolve(null), LLM_TIMEOUT_MS);
+    });
     const llmPromise = chat({
       model: DEFAULT_MODEL,
       max_completion_tokens: maxTokens,
@@ -143,6 +144,12 @@ async function invokeClaudeJson<T>(
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
+    }).catch((error) => {
+      console.warn(
+        '[RiskRadar] @forge/llm request failed, using deterministic fallback:',
+        error instanceof Error ? error.message : String(error),
+      );
+      return null;
     });
 
     const response = await Promise.race([llmPromise, timeoutPromise]);
@@ -155,6 +162,10 @@ async function invokeClaudeJson<T>(
       error instanceof Error ? error.message : String(error),
     );
     return null;
+  } finally {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
   }
 }
 

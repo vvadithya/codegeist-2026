@@ -722,4 +722,25 @@ describe('Additional R01-R09 edge cases', () => {
     expect(risks.some((r) => r.title.includes('Alice Chen'))).toBe(true);
     expect(risks.some((r) => r.title.includes('Q4 Mobile Checkout Launch'))).toBe(true);
   });
+
+  it('R10 ignores cross-project blocking edges that do not touch the evaluated project', () => {
+    const risks = detectCrossTeamBottleneck({
+      projectKey: 'MOBL',
+      epics: [makeEpic({ key: 'MOBL-1', assignee: { accountId: 'acc-1', displayName: 'Alice' } })],
+      graphEdges: [makeEdge('OTHER-1', 'UNRELATED-2', 'blocks')],
+      teamworkGraph: {
+        available: true,
+        queriedAt: NOW.toISOString(),
+        teamsBySpace: {},
+        spacesByTeam: {},
+        pageOwners: {},
+        linkedDeployments: [],
+        linkedPullRequests: [],
+        projectGoals: { MOBL: ['Q4 Mobile Launch'] },
+      },
+      now: NOW,
+    });
+
+    expect(risks).toHaveLength(0);
+  });
 });

@@ -67,6 +67,7 @@ function App() {
   const [demoMode, setDemoMode] = useState(false);
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [simulatedClearedProjects, setSimulatedClearedProjects] = useState<Set<string>>(new Set());
+  const [focusActiveOnly, setFocusActiveOnly] = useState<boolean>(true);
   const [banner, setBanner] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncingAll, setSyncingAll] = useState(false);
@@ -123,26 +124,69 @@ function App() {
     void loadData(demoMode);
   }, [demoMode, loadData]);
 
+  const visibleProjects = useMemo(() => {
+    const all = data?.projects || [];
+    if (!focusActiveOnly || all.length <= 10) {
+      return all;
+    }
+    const edgeProjects = new Set<string>();
+    for (const edge of data?.edges || []) {
+      edgeProjects.add(edge.sourceProject);
+      edgeProjects.add(edge.targetProject);
+    }
+    const filtered = all.filter(
+      (p) =>
+        p.verdict !== 'SHIP' ||
+        edgeProjects.has(p.projectKey) ||
+        p.projectKey === selectedProject,
+    );
+    return filtered.length >= 2 ? filtered : all.slice(0, 8);
+  }, [data, focusActiveOnly, selectedProject]);
+
+  const nodeRadius = visibleProjects.length > 10 ? 30 : 42;
+
   const positions = useMemo(() => {
     const map = new Map<string, { x: number; y: number }>();
-    const list = data?.projects || [];
+    const list = visibleProjects;
     const cx = 360;
     const cy = 220;
-    const rx = 230;
-    const ry = 145;
-    list.forEach((node, idx) => {
-      if (list.length === 1) {
-        map.set(node.projectKey, { x: cx, y: cy });
-        return;
-      }
-      const angle = (Math.PI * 2 * idx) / list.length - Math.PI / 2;
+    if (list.length === 1) {
+      map.set(list[0].projectKey, { x: cx, y: cy });
+      return map;
+    }
+    if (list.length <= 10) {
+      const rx = 230;
+      const ry = 145;
+      list.forEach((node, idx) => {
+        const angle = (Math.PI * 2 * idx) / list.length - Math.PI / 2;
+        map.set(node.projectKey, {
+          x: Math.round(cx + rx * Math.cos(angle)),
+          y: Math.round(cy + ry * Math.sin(angle)),
+        });
+      });
+      return map;
+    }
+
+    // Dual concentric layout prevents node collisions on 20+ project enterprise sites.
+    const innerCount = Math.min(8, Math.ceil(list.length / 3));
+    const inner = list.slice(0, innerCount);
+    const outer = list.slice(innerCount);
+    inner.forEach((node, idx) => {
+      const angle = (Math.PI * 2 * idx) / inner.length - Math.PI / 2;
       map.set(node.projectKey, {
-        x: Math.round(cx + rx * Math.cos(angle)),
-        y: Math.round(cy + ry * Math.sin(angle)),
+        x: Math.round(cx + 125 * Math.cos(angle)),
+        y: Math.round(cy + 85 * Math.sin(angle)),
+      });
+    });
+    outer.forEach((node, idx) => {
+      const angle = (Math.PI * 2 * idx) / outer.length - Math.PI / 2 + 0.18;
+      map.set(node.projectKey, {
+        x: Math.round(cx + 285 * Math.cos(angle)),
+        y: Math.round(cy + 175 * Math.sin(angle)),
       });
     });
     return map;
-  }, [data]);
+  }, [visibleProjects]);
 
   async function handlePromoteShadow(edge: TopologyEdgeItem) {
     setBusy(true);
@@ -152,6 +196,22 @@ function App() {
         targetKey: edge.targetIssue,
         relationship: edge.relationship,
       })) as { linkType: string; sourceKey: string; targetKey: string };
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              edges: prev.edges.map((item) =>
+                item.id === edge.id
+                  ? {
+                      ...item,
+                      origin: 'explicit',
+                      evidenceExcerpt: `Promoted to Jira link (${res.linkType})`,
+                    }
+                  : item,
+              ),
+            }
+          : prev,
+      );
       setBanner(
         `Promoted Shadow Dependency to real Jira link (${res.linkType}): ${res.sourceKey} → ${res.targetKey}`,
       );
@@ -259,11 +319,24 @@ function App() {
 
       <div className="rr-grid">
         <div className="rr-canvas-card">
-          <div className="rr-legend">
-            <span><span className="rr-dot" style={{ background: '#E2483D' }} />HOLD (&lt;50)</span>
-            <span><span className="rr-dot" style={{ background: '#E2A100' }} />CAUTION (50–79)</span>
-            <span><span className="rr-dot" style={{ background: '#22A06B' }} />SHIP (80+ / Simulated Green)</span>
-            <span><span className="rr-dot" style={{ background: '#6E5DC6' }} />Dashed = Shadow Dependency</span>
+          <div className="rr-legend" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+              <span><span className="rr-dot" style={{ background: '#E2483D' }} />HOLD (&lt;50)</span>
+              <span><span className="rr-dot" style={{ background: '#E2A100' }} />CAUTION (50–79)</span>
+              <span><span className="rr-dot" style={{ background: '#22A06B' }} />SHIP (80+ / Simulated Green)</span>
+              <span><span className="rr-dot" style={{ background: '#6E5DC6' }} />Dashed = Shadow Dependency</span>
+            </div>
+            {projectList.length > 10 && (
+              <button
+                className="rr-btn"
+                style={{ padding: '4px 9px', fontSize: '12px' }}
+                onClick={() => setFocusActiveOnly((prev) => !prev)}
+              >
+                {focusActiveOnly
+                  ? `Showing Active & Linked (${visibleProjects.length}/${projectList.length}) · Show All`
+                  : `Showing All (${projectList.length}) · Focus Active`}
+              </button>
+            )}
           </div>
 
           <svg viewBox="0 0 720 440" width="100%" height="440" role="img" aria-label="Cross-project dependency graph">
@@ -325,7 +398,7 @@ function App() {
               );
             })}
 
-            {(data?.projects || []).map((node) => {
+            {visibleProjects.map((node) => {
               const pos = positions.get(node.projectKey);
               if (!pos) return null;
               const isSim = simulatedClearedProjects.has(node.projectKey);
@@ -344,15 +417,29 @@ function App() {
                   <circle
                     cx={pos.x}
                     cy={pos.y}
-                    r={isSelected ? 48 : 42}
+                    r={isSelected ? nodeRadius + 5 : nodeRadius}
                     fill="var(--rr-card)"
                     stroke={ringColor}
                     strokeWidth={isSelected ? 6 : 4}
                   />
-                  <text x={pos.x} y={pos.y - 4} textAnchor="middle" fontSize="14" fontWeight="700" fill="var(--rr-text)">
+                  <text
+                    x={pos.x}
+                    y={pos.y - 4}
+                    textAnchor="middle"
+                    fontSize={visibleProjects.length > 10 ? '12' : '14'}
+                    fontWeight="700"
+                    fill="var(--rr-text)"
+                  >
                     {node.projectKey}
                   </text>
-                  <text x={pos.x} y={pos.y + 14} textAnchor="middle" fontSize="11" fontWeight="600" fill={ringColor}>
+                  <text
+                    x={pos.x}
+                    y={pos.y + 12}
+                    textAnchor="middle"
+                    fontSize={visibleProjects.length > 10 ? '10' : '11'}
+                    fontWeight="600"
+                    fill={ringColor}
+                  >
                     {displayVerdict} · {displayScore}
                   </text>
                 </g>

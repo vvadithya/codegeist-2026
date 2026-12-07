@@ -164,4 +164,26 @@ describe('releaseGateValidator', () => {
     await setProjectGatePolicy('PLAT', { enabled: false });
     expect((await validateTransition({ issue: { key: 'PLAT-1' } })).result).toBe(true);
   });
+
+  it('does not bypass HOLD gate when overrideLabel is empty or whitespace', async () => {
+    const snap: RiskSnapshot = {
+      ...(fixture as RiskSnapshot),
+      projectKey: 'SECOPS',
+      readiness: {
+        score: 30,
+        verdict: 'HOLD',
+        blockingCount: 2,
+        deltaFromPrevious: -5,
+        topReasons: ['[CRITICAL] Unassigned blocker'],
+      },
+    };
+    entityRecords.set('risk-snapshots', new Map<string, unknown>([['SECOPS', snap]]));
+    await setProjectGatePolicy('SECOPS', { enabled: true, overrideLabel: '   ' });
+
+    const res = await validateTransition({
+      issue: { key: 'SECOPS-4' },
+      modifiedFields: { labels: [''] },
+    });
+    expect(res.result).toBe(false);
+  });
 });

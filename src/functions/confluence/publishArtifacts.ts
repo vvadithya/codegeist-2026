@@ -7,7 +7,12 @@ import { computeReleaseReadiness } from '../../risk/readiness';
 import { computeOptimalPathToGreen } from '../../risk/simulator';
 import { resolveLiveOrSampleSnapshot } from '../../storage/liveSnapshots';
 import { loadMergedOrgGraph, loadProjectSimulationContext } from '../../storage/orgGraph';
-import { appendLedgerEntry, getProjectLedger, verifyLedgerChain } from '../../storage/releaseLedger';
+import {
+  getProjectLedger,
+  persistLedgerEntry,
+  prepareLedgerEntry,
+  verifyLedgerChain,
+} from '../../storage/releaseLedger';
 import { getProjectMappings } from '../../storage/riskConfig';
 import type { LedgerVerificationResult, ReleaseLedgerEntry } from '../../types';
 import {
@@ -18,6 +23,34 @@ import {
 } from '../ai/forgeLlmClient';
 import { fetchSiteBaseUrl } from '../ingestion/scheduledFetch';
 import { normalizeProjectKey } from '../ingestion/shared';
+
+function assertValidConfluenceContentId(contentId: string): string {
+  const trimmed = String(contentId || '').trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid Confluence content ID: ${contentId}`);
+  }
+  return trimmed;
+}
+
+function buildConfluencePageUrl(params: {
+  linkBase?: string;
+  siteBaseUrl: string;
+  webui?: string;
+  spaceKey: string;
+  pageId: string;
+}): string {
+  const fallbackWebui = `/spaces/${encodeURIComponent(params.spaceKey)}/pages/${params.pageId}`;
+  const rawWebui = params.webui || fallbackWebui;
+  const normalizedWebui = rawWebui.startsWith('/') ? rawWebui : `/${rawWebui}`;
+  const baseCandidate = (params.linkBase || params.siteBaseUrl || '').trim().replace(/\/+$/, '');
+  if (!baseCandidate) {
+    return normalizedWebui;
+  }
+  if (baseCandidate.endsWith('/wiki') || normalizedWebui.startsWith('/wiki/')) {
+    return `${baseCandidate}${normalizedWebui}`;
+  }
+  return `${baseCandidate}/wiki${normalizedWebui}`;
+}
 
 /**
  * Escapes text strictly for Confluence Storage XHTML (`&`, `<`, `>`, `"`, `'`).
@@ -133,10 +166,11 @@ export async function auditConfluencePageDrift(params: {
   daysSinceUpdate?: number;
   audit: SemanticSpecDriftResult;
 }> {
+  const validatedId = assertValidConfluenceContentId(params.contentId);
   const { userApi, requester } = getUserConfluenceRequester();
   const res = await requester.call(
     userApi,
-    route`/wiki/api/v2/pages/${params.contentId}?body-format=storage`,
+    route`/wiki/api/v2/pages/${validatedId}?body-format=storage`,
     { headers: { Accept: 'application/json' } },
   );
   if (!res.ok) {
@@ -188,14 +222,15 @@ export async function appendSpecSyncPatch(params: {
   summary: string;
   patchLines: string[];
 }): Promise<{ ok: boolean; pageId: string; newVersion: number }> {
+  const validatedId = assertValidConfluenceContentId(params.contentId);
   const { userApi, requester } = getUserConfluenceRequester();
   const getRes = await requester.call(
     userApi,
-    route`/wiki/api/v2/pages/${params.contentId}?body-format=storage`,
+    route`/wiki/api/v2/pages/${validatedId}?body-format=storage`,
     { headers: { Accept: 'application/json' } },
   );
   if (!getRes.ok) {
-    throw new Error(`Failed to read Confluence page ${params.contentId} (HTTP ${getRes.status}).`);
+    throw new Error(`Failed to read Confluence page ${validatedId} (HTTP ${getRes.status}).`);
   }
   const page = (await getRes.json()) as {
     title?: string;
@@ -216,13 +251,13 @@ export async function appendSpecSyncPatch(params: {
       },
     ]);
 
-  const putRes = await requester.call(userApi, route`/wiki/api/v2/pages/${params.contentId}`, {
+  const putRes = await requester.call(userApi, route`/wiki/api/v2/pages/${validatedId}`, {
     method: 'PUT',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      id: String(params.contentId),
+      id: validatedId,
       status: page.status || 'current',
-      title: page.title || `Page ${params.contentId}`,
+      title: page.title || `Page ${validatedId}`,
       body: {
         representation: 'storage',
         value: `${existingBody}${patchHtml}`,
@@ -242,7 +277,7 @@ export async function appendSpecSyncPatch(params: {
     throw new Error(`Failed to update Confluence page (HTTP ${putRes.status}): ${text}`);
   }
 
-  return { ok: true, pageId: String(params.contentId), newVersion: currentVersion + 1 };
+  return { ok: true, pageId: validatedId, newVersion: currentVersion + 1 };
 }
 
 export async function publishRunbookDraft(params: {
@@ -300,13 +335,21 @@ export async function publishRunbookDraft(params: {
     throw new Error(`Failed to create Confluence runbook (HTTP ${createRes.status}): ${text}`);
   }
 
-  const created = (await createRes.json()) as { id?: string; _links?: { webui?: string } };
+  const created = (await createRes.json()) as {
+    id?: string;
+    _links?: { webui?: string; base?: string };
+  };
   const pageId = String(created.id || '');
   if (pageId) {
     await attachConfluenceLabels(pageId, ['runbook', 'risk-radar']);
   }
-  const webui = created._links?.webui || `/spaces/${spaceKey}/pages/${pageId}`;
-  const url = `${baseUrl}/wiki${webui.startsWith('/') ? webui : `/${webui}`}`;
+  const url = buildConfluencePageUrl({
+    linkBase: created._links?.base,
+    siteBaseUrl: baseUrl,
+    webui: created._links?.webui,
+    spaceKey,
+    pageId,
+  });
 
   return {
     ok: true,
@@ -361,7 +404,7 @@ export async function publishSignedReleasePassport(params: {
   ];
   const { spaceId, spaceKey } = await resolveConfluenceSpaceId(preferredSpaces);
 
-  const ledgerEntry = await appendLedgerEntry({
+  const ledgerEntry = await prepareLedgerEntry({
     projectKey: snapshot.projectKey,
     eventType: 'RELEASE_PASSPORT',
     score: readiness.score,
@@ -417,14 +460,23 @@ export async function publishSignedReleasePassport(params: {
     throw new Error(`Failed to publish Release Passport (HTTP ${createRes.status}): ${text}`);
   }
 
-  const created = (await createRes.json()) as { id?: string; _links?: { webui?: string } };
+  const created = (await createRes.json()) as {
+    id?: string;
+    _links?: { webui?: string; base?: string };
+  };
   const pageId = String(created.id || '');
   if (pageId) {
     await attachConfluenceLabels(pageId, ['risk-radar-passport', 'release-readiness']);
   }
 
-  const webui = created._links?.webui || `/spaces/${spaceKey}/pages/${pageId}`;
-  const url = `${baseUrl}/wiki${webui.startsWith('/') ? webui : `/${webui}`}`;
+  const url = buildConfluencePageUrl({
+    linkBase: created._links?.base,
+    siteBaseUrl: baseUrl,
+    webui: created._links?.webui,
+    spaceKey,
+    pageId,
+  });
+  const savedLedgerEntry = await persistLedgerEntry(ledgerEntry);
   const allEntries = await getProjectLedger(snapshot.projectKey, 25);
   const verification = verifyLedgerChain(allEntries);
 
@@ -433,7 +485,7 @@ export async function publishSignedReleasePassport(params: {
     pageId,
     title,
     url,
-    ledgerEntry,
+    ledgerEntry: savedLedgerEntry,
     verification,
     aiPowered: draft.aiPowered,
   };

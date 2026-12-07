@@ -696,3 +696,72 @@ it('simulates Path to Green, promotes Shadow Dependencies to Jira links, and com
   expect(topoRes.projects.length).toBeGreaterThan(0);
   expect(topoRes.edges.length).toBeGreaterThan(0);
 });
+
+it('rejects self-links, aligns Jira Blocks direction in promoteShadowDependency, and prioritizes HOLD projects in getTopologyData', async () => {
+  await expect(
+    handler(
+      {
+        call: {
+          functionKey: 'promoteShadowDependency',
+          payload: { sourceKey: 'MOBL-5', targetKey: 'MOBL-5', relationship: 'blocks' },
+        },
+        context: { accountId: 'one' },
+      },
+      { principal: { accountId: 'one' } },
+    ),
+  ).rejects.toThrow('must differ');
+
+  let lastLinkBody: { outwardIssue?: { key?: string }; inwardIssue?: { key?: string } } = {};
+  userJiraMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+    if (url.includes('/issueLinkType')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ issueLinkTypes: [{ name: 'Blocks', outward: 'blocks', inward: 'is blocked by' }] }),
+      };
+    }
+    if (url.includes('/issueLink')) {
+      lastLinkBody = JSON.parse(init?.body || '{}') as typeof lastLinkBody;
+      return { ok: true, status: 201, json: async () => ({}) };
+    }
+    return { ok: false, status: 404, text: async () => 'Not found' };
+  });
+
+  await handler(
+    {
+      call: {
+        functionKey: 'promoteShadowDependency',
+        payload: { sourceKey: 'MOBL-5', targetKey: 'LEO-9', relationship: 'depends_on' },
+      },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  );
+  // sourceKey depends_on targetKey => targetKey blocks sourceKey
+  expect(lastLinkBody.outwardIssue?.key).toBe('LEO-9');
+  expect(lastLinkBody.inwardIssue?.key).toBe('MOBL-5');
+
+  // Seed 7 SHIP projects alphabetically ahead of 'ZRISK' (HOLD) -> getTopologyData must include ZRISK in optimalPlansByProject
+  for (const key of ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'GGG']) {
+    seedLiveSnapshot({
+      ...(sampleSnapshot as RiskSnapshot),
+      projectKey: key,
+      risks: [],
+      readiness: { score: 100, verdict: 'SHIP', blockingCount: 0, deltaFromPrevious: 0, topReasons: [] },
+    });
+  }
+  seedLiveSnapshot({
+    ...(sampleSnapshot as RiskSnapshot),
+    projectKey: 'ZRISK',
+    readiness: { score: 25, verdict: 'HOLD', blockingCount: 3, deltaFromPrevious: -10, topReasons: ['Critical'] },
+  });
+
+  const topo = (await handler(
+    {
+      call: { functionKey: 'getTopologyData', payload: { demoMode: false } },
+      context: { accountId: 'one' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as { optimalPlansByProject: Record<string, unknown> };
+  expect(Object.keys(topo.optimalPlansByProject)).toContain('ZRISK');
+});

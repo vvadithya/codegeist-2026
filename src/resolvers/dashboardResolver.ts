@@ -677,7 +677,20 @@ export const handler = makeResolver<DashboardFunctions>({
 
     await setProjectRuleConfig(projectKey, payload.ruleConfigs || []);
     if (payload.gatePolicy) {
-      await setProjectGatePolicy(projectKey, payload.gatePolicy);
+      const rawMin = payload.gatePolicy.minScore;
+      const clampedMin =
+        typeof rawMin === 'number' && Number.isFinite(rawMin)
+          ? Math.max(0, Math.min(100, Math.round(rawMin)))
+          : 50;
+      const sanitizedLabel =
+        (typeof payload.gatePolicy.overrideLabel === 'string'
+          ? payload.gatePolicy.overrideLabel.trim().slice(0, 64)
+          : '') || 'risk-radar-override';
+      await setProjectGatePolicy(projectKey, {
+        ...payload.gatePolicy,
+        minScore: clampedMin,
+        overrideLabel: sanitizedLabel,
+      });
     }
 
     const existing = await getProjectMappings();
@@ -938,7 +951,7 @@ export const handler = makeResolver<DashboardFunctions>({
     let daysSinceUpdate: number | undefined;
     let hasLivePageData = false;
 
-    if (contentId) {
+    if (/^\d+$/.test(contentId)) {
       try {
         const userApi = typeof api?.asUser === 'function' ? api.asUser() : undefined;
         const confluenceRequester =
@@ -1069,6 +1082,9 @@ export const handler = makeResolver<DashboardFunctions>({
     if (!isValidIssueKey(sourceKey) || !isValidIssueKey(targetKey)) {
       throw new Error('Invalid source or target Jira issue key.');
     }
+    if (sourceKey === targetKey) {
+      throw new Error('Source and target Jira issue keys must differ.');
+    }
 
     const typesResponse = await api.asUser().requestJira(route`/rest/api/3/issueLinkType`, {
       headers: { Accept: 'application/json' },
@@ -1083,6 +1099,7 @@ export const handler = makeResolver<DashboardFunctions>({
     const desired = (payload?.relationship || 'blocks').toLowerCase();
     const chosen =
       linkTypes.find((t) => (t.name || '').toLowerCase().includes(desired)) ||
+      linkTypes.find((t) => (t.name || '').toLowerCase().includes('block')) ||
       linkTypes.find((t) => (t.name || '').toLowerCase().includes('depend')) ||
       linkTypes.find((t) => (t.name || '').toLowerCase().includes('relat')) ||
       linkTypes[0];
@@ -1091,13 +1108,16 @@ export const handler = makeResolver<DashboardFunctions>({
       throw new Error('No Jira issue link types available on this site.');
     }
 
+    // Jira's "Blocks" link: outwardIssue ("blocks") -> inwardIssue ("is blocked by").
+    // For "sourceKey depends_on targetKey", targetKey is the blocker (outward) and sourceKey is blocked (inward).
+    const isBlockerSource = desired === 'blocks';
     const linkRes = await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         type: { name: chosen.name },
-        inwardIssue: { key: sourceKey },
-        outwardIssue: { key: targetKey },
+        outwardIssue: { key: isBlockerSource ? sourceKey : targetKey },
+        inwardIssue: { key: isBlockerSource ? targetKey : sourceKey },
       }),
     });
 
@@ -1164,8 +1184,8 @@ export const handler = makeResolver<DashboardFunctions>({
   auditConfluenceSpecDrift: async ({ context, payload }) => {
     requireAccountId(context.accountId);
     const contentId = String(payload?.contentId || '').trim();
-    if (!contentId) {
-      throw new Error('Confluence contentId is required.');
+    if (!/^\d+$/.test(contentId)) {
+      throw new Error('Valid numeric Confluence contentId is required.');
     }
     return auditConfluencePageDrift({
       contentId,
@@ -1175,8 +1195,8 @@ export const handler = makeResolver<DashboardFunctions>({
   appendConfluenceSpecSync: async ({ context, payload }) => {
     requireAccountId(context.accountId);
     const contentId = String(payload?.contentId || '').trim();
-    if (!contentId) {
-      throw new Error('Confluence contentId is required.');
+    if (!/^\d+$/.test(contentId)) {
+      throw new Error('Valid numeric Confluence contentId is required.');
     }
     return appendSpecSyncPatch({
       contentId,
@@ -1279,15 +1299,30 @@ export const handler = makeResolver<DashboardFunctions>({
       });
     }
 
+    const prioritizedSnapshots = [...snapshots].sort((a, b) => {
+      const scoreA = (a.readiness ?? computeReleaseReadiness(a.risks)).score;
+      const scoreB = (b.readiness ?? computeReleaseReadiness(b.risks)).score;
+      return scoreA - scoreB || a.projectKey.localeCompare(b.projectKey);
+    });
+
     const optimalPlansByProject: Record<string, PathToGreenPlan> = {};
-    for (const snap of snapshots.slice(0, 6)) {
-      const simCtx = await loadProjectSimulationContext(snap.projectKey, source);
-      optimalPlansByProject[snap.projectKey.toUpperCase()] = await computeOptimalPathToGreen(
-        simCtx,
-        'SHIP',
-        3,
-      );
-    }
+    await Promise.all(
+      prioritizedSnapshots.slice(0, 6).map(async (snap) => {
+        try {
+          const simCtx = await loadProjectSimulationContext(snap.projectKey, source);
+          optimalPlansByProject[snap.projectKey.toUpperCase()] = await computeOptimalPathToGreen(
+            simCtx,
+            'SHIP',
+            3,
+          );
+        } catch (err) {
+          console.warn(
+            `Skipped Path-to-Green calculation for ${snap.projectKey}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }),
+    );
 
     const bottlenecks =
       liveSnapshots.length > 0 && !useDemo

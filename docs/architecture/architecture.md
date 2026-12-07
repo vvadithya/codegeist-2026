@@ -9,7 +9,7 @@ Cross-Project Risk Radar runs **100% natively on Atlassian Forge** (`nodejs22.x`
 ## Core Modules
 
 ### 1. Pure-TypeScript Risk & Simulation Core (`src/risk/`)
-Zero `@forge/*` runtime imports so all domain logic executes deterministically in Node and Vitest (`117` automated tests):
+Zero `@forge/*` runtime imports so all domain logic executes deterministically in Node and Vitest (`122` automated tests):
 - **10 Detection Rules (`src/risk/rules/R01`–`R10`):**
   - `R01_orphanedDependency`: Open cross-project dependency (explicit link or ADF **Shadow Dependency**) targeting an unassigned issue.
   - `R02_staleSpec`: Confluence ADR/spec unchanged `>30d` while a linked Jira epic moved within `14d`.
