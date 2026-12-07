@@ -282,6 +282,7 @@ app:
           summary: { type: any }
           readiness: { type: any }
           teamworkGraph: { type: any }
+          changeDelta: { type: any }
         indexes:
           - name: by-project
             range:

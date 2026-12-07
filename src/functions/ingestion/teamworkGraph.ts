@@ -173,6 +173,106 @@ const WORK_ITEM_PRS_MINIMAL_QUERY = `
   }
 `;
 
+const USER_IN_TEAMS_QUERY = `
+  query riskradar_userTeams($userId: ID!) {
+    atlassianUserInTeams(userId: $userId) {
+      edges {
+        node {
+          __typename
+          ... on AtlassianTeam {
+            id
+            displayName
+          }
+        }
+      }
+    }
+  }
+`;
+
+const USER_IN_TEAMS_MINIMAL_QUERY = `
+  query riskradar_userTeamsMinimal($userId: ID!) {
+    atlassianUserInTeams(userId: $userId) {
+      edges {
+        node {
+          __typename
+        }
+      }
+    }
+  }
+`;
+
+const USER_WORK_ITEMS_QUERY = `
+  query riskradar_userWorkItems($userId: ID!) {
+    atlassianUserAssignedJiraWorkItems(userId: $userId) {
+      edges {
+        node {
+          __typename
+          ... on JiraIssue {
+            id
+            key
+          }
+        }
+      }
+    }
+  }
+`;
+
+const USER_WORK_ITEMS_MINIMAL_QUERY = `
+  query riskradar_userWorkItemsMinimal($userId: ID!) {
+    atlassianUserAssignedJiraWorkItems(userId: $userId) {
+      edges {
+        node {
+          __typename
+        }
+      }
+    }
+  }
+`;
+
+const USER_PRS_QUERY = `
+  query riskradar_userPrs($userId: ID!) {
+    atlassianUserPullRequests(userId: $userId) {
+      edges {
+        node {
+          __typename
+          ... on ExternalPullRequest {
+            id
+            displayName
+          }
+        }
+      }
+    }
+  }
+`;
+
+const USER_PRS_MINIMAL_QUERY = `
+  query riskradar_userPrsMinimal($userId: ID!) {
+    atlassianUserPullRequests(userId: $userId) {
+      edges {
+        node {
+          __typename
+        }
+      }
+    }
+  }
+`;
+
+const USER_GOALS_QUERY = `
+  query riskradar_userGoals($userId: ID!) {
+    atlassianUserGoalsAndProjects(userId: $userId) {
+      edges {
+        node {
+          __typename
+          ... on AtlassianGoal {
+            id
+            name
+          }
+        }
+      }
+    }
+  }
+`;
+
 export function emptyTeamworkGraphContext(available = false): TeamworkGraphContext {
   return {
     available,
@@ -182,6 +282,9 @@ export function emptyTeamworkGraphContext(available = false): TeamworkGraphConte
     pageOwners: {},
     linkedDeployments: [],
     linkedPullRequests: [],
+    userWorkload: {},
+    projectGoals: {},
+    teamMembersByTeam: {},
   };
 }
 
@@ -557,6 +660,148 @@ export async function fetchTeamworkGraphContext(
     });
 
     await Promise.all([...ownerTasks, ...workItemTasks]);
+
+    // 5. Enrich active epic assignees with cross-project workload, team memberships & linked Atlassian Goals (max 3 users).
+    const seenAssignees = new Map<string, string>();
+    for (const epic of params.epics) {
+      if (epic.assignee?.accountId && !seenAssignees.has(epic.assignee.accountId)) {
+        seenAssignees.set(epic.assignee.accountId, epic.assignee.displayName);
+      }
+      if (seenAssignees.size >= 3) break;
+    }
+
+    const userWorkload: NonNullable<TeamworkGraphContext['userWorkload']> = {};
+    const projectGoalsSet = new Set<string>();
+    const teamMembersByTeam: NonNullable<TeamworkGraphContext['teamMembersByTeam']> = {};
+
+    await Promise.all(
+      Array.from(seenAssignees.entries()).map(async ([accountId, displayName]) => {
+        const userAri = accountId.startsWith('ari:')
+          ? accountId
+          : `ari:cloud:identity::user/${accountId}`;
+        const teamNames: string[] = [];
+        const assignedProjects = new Set<string>();
+        let assignedIssuesCount = 0;
+        let activePrCount = 0;
+
+        await Promise.all([
+          (async () => {
+            let res = await runTwgQuery<{ atlassianUserInTeams?: unknown }>(
+              requester,
+              USER_IN_TEAMS_QUERY,
+              { userId: userAri },
+            );
+            if (!res.ok) {
+              res = await runTwgQuery<{ atlassianUserInTeams?: unknown }>(
+                requester,
+                USER_IN_TEAMS_MINIMAL_QUERY,
+                { userId: userAri },
+              );
+            }
+            if (!res.ok) return;
+            anyQuerySucceeded = true;
+            const teams = unwrapNodes<{ id?: string; teamAri?: string; displayName?: string; name?: string }>(
+              res.data?.atlassianUserInTeams,
+            );
+            for (const team of teams) {
+              const tName = team.displayName || team.name || formatAriLabel(String(team.teamAri || team.id || ''));
+              if (!tName) continue;
+              if (!teamNames.includes(tName)) teamNames.push(tName);
+              const existingMembers = teamMembersByTeam[tName] ?? [];
+              if (!existingMembers.some((m) => m.accountId === accountId)) {
+                existingMembers.push({ displayName, accountId });
+                teamMembersByTeam[tName] = existingMembers;
+              }
+            }
+          })(),
+          (async () => {
+            let res = await runTwgQuery<{ atlassianUserAssignedJiraWorkItems?: unknown }>(
+              requester,
+              USER_WORK_ITEMS_QUERY,
+              { userId: userAri },
+            );
+            if (!res.ok) {
+              res = await runTwgQuery<{ atlassianUserAssignedJiraWorkItems?: unknown }>(
+                requester,
+                USER_WORK_ITEMS_MINIMAL_QUERY,
+                { userId: userAri },
+              );
+            }
+            if (!res.ok) return;
+            anyQuerySucceeded = true;
+            const items = unwrapNodes<{ id?: string; key?: string }>(
+              res.data?.atlassianUserAssignedJiraWorkItems,
+            );
+            assignedIssuesCount = items.length;
+            for (const item of items) {
+              const keyPrefix = item.key?.split('-')[0]?.trim().toUpperCase();
+              if (keyPrefix) assignedProjects.add(keyPrefix);
+            }
+          })(),
+          (async () => {
+            let res = await runTwgQuery<{ atlassianUserPullRequests?: unknown }>(
+              requester,
+              USER_PRS_QUERY,
+              { userId: userAri },
+            );
+            if (!res.ok) {
+              res = await runTwgQuery<{ atlassianUserPullRequests?: unknown }>(
+                requester,
+                USER_PRS_MINIMAL_QUERY,
+                { userId: userAri },
+              );
+            }
+            if (!res.ok) return;
+            anyQuerySucceeded = true;
+            const prs = unwrapNodes<{ id?: string }>(res.data?.atlassianUserPullRequests);
+            activePrCount = prs.length;
+          })(),
+          (async () => {
+            // Optional graceful probe for Atlassian Goals linked to project contributors.
+            const res = await runTwgQuery<{ atlassianUserGoalsAndProjects?: unknown }>(
+              requester,
+              USER_GOALS_QUERY,
+              { userId: userAri },
+            );
+            if (!res.ok) return;
+            anyQuerySucceeded = true;
+            const goals = unwrapNodes<{ id?: string; name?: string; displayName?: string }>(
+              res.data?.atlassianUserGoalsAndProjects,
+            );
+            for (const g of goals) {
+              const label = g.name || g.displayName;
+              if (label && label.trim()) {
+                projectGoalsSet.add(label.trim());
+              }
+            }
+          })(),
+        ]);
+
+        if (assignedIssuesCount > 0 || activePrCount > 0 || teamNames.length > 0) {
+          userWorkload[accountId] = {
+            displayName,
+            accountId,
+            assignedIssuesCount,
+            activePrCount,
+            projects: Array.from(assignedProjects).sort(),
+            teams: teamNames,
+          };
+        }
+      }),
+    );
+
+    if (Object.keys(userWorkload).length > 0) {
+      context.userWorkload = userWorkload;
+    }
+    if (Object.keys(teamMembersByTeam).length > 0) {
+      context.teamMembersByTeam = teamMembersByTeam;
+    }
+    if (projectGoalsSet.size > 0) {
+      context.projectGoals = {
+        ...(context.projectGoals || {}),
+        [projectKey]: Array.from(projectGoalsSet).slice(0, 5),
+      };
+    }
   }
 
   context.available = anyQuerySucceeded;

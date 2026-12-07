@@ -24,6 +24,7 @@ const inputs = z.object({
     'scope_creep',
     'untested_integration',
     'team_ownership_gap',
+    'cross_team_bottleneck',
   ]).optional(),
   timeframe: z.string().regex(/^P[1-9]\d{0,5}D$/i, 'Use an ISO day duration such as P30D.').optional(),
   limit: z.number().int().min(1).max(200).default(50),

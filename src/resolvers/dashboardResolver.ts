@@ -173,6 +173,7 @@ function makeEmptySnapshot(projectKey: string): RiskSnapshot {
         scope_creep: 0,
         untested_integration: 0,
         team_ownership_gap: 0,
+        cross_team_bottleneck: 0,
       },
       trend: 'stable',
     },

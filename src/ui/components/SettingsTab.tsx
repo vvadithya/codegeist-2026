@@ -32,6 +32,7 @@ const RULES_CATALOG: Array<{ id: string; label: string; description: string }> =
   { id: 'R07', label: 'Scope Creep', description: 'Epic child issues grew >50% in 14d without matching capacity.' },
   { id: 'R08', label: 'Untested Integration', description: 'Cross-project link lacks shared integration test evidence.' },
   { id: 'R09', label: 'Team Ownership Gap', description: 'Teamwork Graph shows unowned space or disjoint team handoff.' },
+  { id: 'R10', label: 'Cross-Team Bottleneck', description: 'Teamwork Graph shows multi-project contributor overload or threatened Atlassian Goal.' },
 ];
 
 function readInputValue(event: unknown): string {
@@ -125,7 +126,7 @@ export function SettingsTab({
       <Box xcss={cardStyle}>
         <Stack space="space.150">
           <Heading as="h3" size="small">
-            Risk Detection Rules (R01–R09)
+            Risk Detection Rules (R01–R10)
           </Heading>
           {RULES_CATALOG.map((rule) => {
             const checked = enabledByRule[rule.id] !== false;

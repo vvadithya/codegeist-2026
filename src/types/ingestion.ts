@@ -11,6 +11,7 @@ export interface JiraEpic {
   labels?: string[];
   issueType?: string;
   url?: string;
+  descriptionText?: string;
   customFields: Record<string, unknown>;
 }
 
@@ -31,6 +32,15 @@ export interface TeamworkGraphPullRequest {
   repository?: string;
 }
 
+export interface TeamworkGraphUserWorkload {
+  displayName: string;
+  accountId?: string;
+  assignedIssuesCount: number;
+  activePrCount: number;
+  projects: string[];
+  teams: string[];
+}
+
 export interface TeamworkGraphContext {
   available: boolean;
   queriedAt: string;
@@ -39,6 +49,9 @@ export interface TeamworkGraphContext {
   pageOwners: Record<string, { accountId?: string; displayName: string }>;
   linkedDeployments: BitbucketDeployment[];
   linkedPullRequests: TeamworkGraphPullRequest[];
+  userWorkload?: Record<string, TeamworkGraphUserWorkload>;
+  projectGoals?: Record<string, string[]>;
+  teamMembersByTeam?: Record<string, Array<{ displayName: string; accountId?: string }>>;
 }
 
 export interface ConfluencePage {
@@ -68,6 +81,8 @@ export interface GraphDependencyEdge {
   target: { type: 'issue' | 'page'; id: string; projectKey: string };
   relationship: 'depends_on' | 'relates_to' | 'duplicates' | 'blocks';
   createdAt: string;
+  origin?: 'explicit' | 'shadow';
+  evidenceExcerpt?: string;
 }
 
 export interface JiraIssueUpdatedPayload {

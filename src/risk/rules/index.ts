@@ -24,3 +24,6 @@ export type { IntegrationTestSignals, R08Context } from './R08_untestedIntegrati
 
 export { detectTeamOwnershipGap } from './R09_teamOwnershipGap';
 export type { R09Context } from './R09_teamOwnershipGap';
+
+export { detectCrossTeamBottleneck } from './R10_crossTeamBottleneck';
+export type { R10Context } from './R10_crossTeamBottleneck';

@@ -42,4 +42,5 @@ export const CATEGORY_CHART_PALETTE = [
   '#E56910',
   '#E2483D',
   '#758195',
+  '#BF2600',
 ];

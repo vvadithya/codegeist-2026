@@ -4,6 +4,7 @@
  */
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
+import { discoverShadowDependencies, extractAdfText } from '../../risk/shadowDependencies';
 import { getConfiguredProjects, getProjectMappings, type ProjectMapping } from '../../storage/riskConfig';
 import type {
   BitbucketDeployment,
@@ -27,6 +28,7 @@ import { emptyTeamworkGraphContext, fetchTeamworkGraphContext } from './teamwork
 
 export const DEFAULT_SITE_URL = 'https://your-site.atlassian.net';
 export const SITE_URL_STORAGE_KEY = 'config:site-url';
+const DISCOVERED_PROJECTS_KEY = 'config:discovered-projects';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ProjectSyncAvailability {
@@ -60,6 +62,7 @@ interface RawJiraIssue {
   key: string;
   fields?: {
     summary?: string;
+    description?: unknown;
     status?: { name?: string };
     fixVersions?: Array<{ name?: string }>;
     assignee?: { accountId?: string; displayName?: string } | null;
@@ -108,10 +111,21 @@ export async function discoverJiraProjects(): Promise<string[]> {
       .filter((p) => !p.archived && typeof p.key === 'string' && isValidProjectKey(p.key))
       .map((p) => normalizeProjectKey(p.key!));
     if (discovered.length === 0) return configured;
-    return Array.from(new Set([...discovered, ...configured]));
+    const merged = Array.from(new Set([...discovered, ...configured]));
+    await kvs.set(DISCOVERED_PROJECTS_KEY, merged).catch(() => undefined);
+    return merged;
   } catch {
     return configured;
   }
+}
+
+async function getKnownProjectKeys(projectKey: string): Promise<string[]> {
+  const [configured, cachedDiscovered] = await Promise.all([
+    getConfiguredProjects(),
+    kvs.get(DISCOVERED_PROJECTS_KEY).catch(() => undefined) as Promise<string[] | undefined>,
+  ]);
+  const list = Array.isArray(cachedDiscovered) ? cachedDiscovered : [];
+  return Array.from(new Set([projectKey, ...configured, ...list].map(normalizeProjectKey).filter(Boolean)));
 }
 
 export async function handler(): Promise<void> {
@@ -193,7 +207,22 @@ export async function syncProject(
     }
   }
 
-  const allGraphEdges = [...jiraResult.data.graphEdges];
+  const knownProjectKeys = await getKnownProjectKeys(projectKey);
+  const explicitEdges = jiraResult.data.graphEdges.map((edge) => ({
+    ...edge,
+    origin: edge.origin ?? ('explicit' as const),
+  }));
+  const shadowEdges = jiraResult.available
+    ? discoverShadowDependencies({
+        projectKey,
+        epics: jiraResult.data.epics,
+        pages: confluenceResult.data,
+        knownProjectKeys,
+        existingEdges: explicitEdges,
+      })
+    : [];
+
+  const allGraphEdges = [...explicitEdges, ...shadowEdges];
   const writes: Array<Promise<void>> = [];
 
   if (jiraResult.available) {
@@ -381,6 +410,7 @@ async function searchJiraIssues(jql: string, maxTotal = 100): Promise<RawJiraIss
   let nextPageToken: string | undefined;
   const fields = [
     'summary',
+    'description',
     'status',
     'fixVersions',
     'assignee',
@@ -669,6 +699,7 @@ function normalizeJiraIssue(
   scopeFields?: Record<string, unknown>,
 ): JiraEpic {
   const fields = issue.fields || {};
+  const descriptionText = extractAdfText(fields.description);
   return {
     key: issue.key,
     summary: fields.summary || issue.key,
@@ -685,6 +716,7 @@ function normalizeJiraIssue(
     labels: fields.labels || [],
     issueType: fields.issuetype?.name,
     url: `${baseUrl}/browse/${issue.key}`,
+    ...(descriptionText ? { descriptionText } : {}),
     customFields: {
       ...(issue.id ? { issueId: issue.id } : {}),
       ...(scopeFields || {}),

@@ -9,7 +9,8 @@ export type RiskCategory =
   | 'blocked_critical_path'
   | 'scope_creep'
   | 'untested_integration'
-  | 'team_ownership_gap';
+  | 'team_ownership_gap'
+  | 'cross_team_bottleneck';
 
 export type RiskStatus = 'open' | 'acknowledged' | 'mitigating' | 'resolved' | 'dismissed';
 
@@ -49,15 +50,95 @@ export interface TeamworkGraphSummary {
   pageOwnersResolved: number;
 }
 
+export interface IssueLeverageImpact {
+  projectKey: string;
+  currentScore: number;
+  projectedScore: number;
+  scoreDelta: number;
+  currentVerdict: ReleaseVerdict;
+  projectedVerdict: ReleaseVerdict;
+  clearedRiskCount: number;
+}
+
+export interface ChangeDelta {
+  newRiskIds: string[];
+  resolvedRiskIds: string[];
+  scoreDelta: number | null;
+  previousComputedAt?: string;
+}
+
+export interface SimulationIntervention {
+  id: string;
+  type: 'resolve_issue' | 'assign_issue' | 'descope_epic' | 'publish_runbook' | 'sync_spec';
+  targetId: string;
+  label: string;
+  projectKey?: string;
+  ownerName?: string;
+}
+
+export interface SimulationResult {
+  baselineReadiness: ReleaseReadiness;
+  simulatedReadiness: ReleaseReadiness;
+  scoreDelta: number;
+  flippedToShip: boolean;
+  clearedRiskIds: string[];
+  remainingBlockingCount: number;
+  appliedInterventions: SimulationIntervention[];
+}
+
+export interface PathToGreenStep {
+  intervention: SimulationIntervention;
+  scoreDelta: number;
+  projectedScore: number;
+  projectedVerdict: ReleaseVerdict;
+  clearedRiskIds: string[];
+}
+
+export interface PathToGreenPlan {
+  projectKey: string;
+  baselineScore: number;
+  baselineVerdict: ReleaseVerdict;
+  targetVerdict: ReleaseVerdict;
+  reachable: boolean;
+  projectedScore: number;
+  projectedVerdict: ReleaseVerdict;
+  totalScoreDelta: number;
+  steps: PathToGreenStep[];
+}
+
+export interface ReleaseForecast {
+  status: 'on_track' | 'watch' | 'at_risk';
+  slopePerSync: number | null;
+  nearestVersionName?: string;
+  releaseDate?: string;
+  daysUntilRelease?: number;
+  projectedScoreAtRelease?: number;
+  projectedVerdictAtRelease?: ReleaseVerdict;
+  headline: string;
+}
+
+export interface OrgBottleneckEntry {
+  projectKey: string;
+  blockedProjects: string[];
+  explicitChains: number;
+  shadowChains: number;
+  topBlockerKey?: string;
+  topBlockerLeveragePts?: number;
+}
+
 export interface BlastRadiusResult {
   rootKey: string;
   rootSummary?: string;
   projectKey: string;
   directDependents: string[];
   transitiveDependents: string[];
+  shadowDependents?: string[];
   hopLevels?: Array<{ depth: number; issues: string[] }>;
   affectedProjects: string[];
   affectedTeams: string[];
+  suggestedUnblockOwners?: Array<{ displayName: string; accountId?: string; teamName?: string }>;
+  impactedGoals?: string[];
+  crossProjectLeverage?: IssueLeverageImpact[];
   relatedRiskIds: string[];
   maxDepth: number;
   impactLevel: 'critical' | 'high' | 'medium' | 'low';
@@ -106,6 +187,7 @@ export interface RiskSnapshot {
   summary: RiskSummary;
   readiness?: ReleaseReadiness;
   teamworkGraph?: TeamworkGraphSummary;
+  changeDelta?: ChangeDelta;
 }
 
 export interface UserDismissal {

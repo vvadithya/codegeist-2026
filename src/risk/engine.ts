@@ -30,6 +30,7 @@ import {
   detectStaleSpec,
   detectTeamOwnershipGap,
   detectUntestedIntegration,
+  detectCrossTeamBottleneck,
 } from './rules';
 
 export interface SourceAvailability {
@@ -191,6 +192,18 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
           now,
         }),
     },
+    {
+      id: 'R10',
+      run: () =>
+        detectCrossTeamBottleneck({
+          epics: context.epics,
+          graphEdges: context.graphEdges,
+          projectKey: context.projectKey,
+          teamworkGraph: context.teamworkGraph,
+          siteUrl: context.siteUrl,
+          now,
+        }),
+    },
   ];
 
   const allRisks: Risk[] = [];
@@ -233,6 +246,18 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
   const summary = computeSummary(allRisks, context.previousSnapshot ?? undefined);
   const readiness = computeReleaseReadiness(allRisks, context.previousSnapshot?.readiness?.score);
   const teamworkGraph = summarizeTeamworkGraph(context.teamworkGraph);
+  const changeDelta = context.previousSnapshot
+    ? {
+        newRiskIds: allRisks
+          .filter((risk) => !previousCreatedAtById.has(risk.id))
+          .map((risk) => risk.id),
+        resolvedRiskIds: (context.previousSnapshot.risks || [])
+          .filter((prevRisk) => !allRisks.some((curr) => curr.id === prevRisk.id))
+          .map((prevRisk) => prevRisk.id),
+        scoreDelta: readiness.deltaFromPrevious,
+        previousComputedAt: context.previousSnapshot.computedAt,
+      }
+    : undefined;
 
   return {
     projectKey: context.projectKey,
@@ -241,6 +266,7 @@ export async function computeRiskSnapshot(context: RiskContext): Promise<RiskSna
     summary,
     readiness,
     ...(teamworkGraph ? { teamworkGraph } : {}),
+    ...(changeDelta ? { changeDelta } : {}),
   };
 }
 
@@ -291,6 +317,7 @@ function computeSummary(risks: Risk[], previousSnapshot?: RiskSnapshot): RiskSum
     scope_creep: 0,
     untested_integration: 0,
     team_ownership_gap: 0,
+    cross_team_bottleneck: 0,
   };
 
   for (const risk of risks) {

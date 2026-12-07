@@ -29,6 +29,7 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
 
   // Build adjacency list: blockerKey -> downstream waiterKeys impacted if blocker slips.
   const downstreamByKey = new Map<string, Set<string>>();
+  const shadowPairKeys = new Set<string>();
   for (const edge of input.graphEdges) {
     if (edge.source.type !== 'issue' || edge.target.type !== 'issue') continue;
     const sourceKey = edge.source.id.trim().toUpperCase();
@@ -47,6 +48,9 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
       continue;
     }
 
+    if (edge.origin === 'shadow') {
+      shadowPairKeys.add(`${blocker}->${waiter}`);
+    }
     const waiters = downstreamByKey.get(blocker) ?? new Set<string>();
     waiters.add(waiter);
     downstreamByKey.set(blocker, waiters);
@@ -56,6 +60,7 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   const queue: Array<{ key: string; depth: number }> = [{ key: rootKey, depth: 0 }];
   const directDependents: string[] = [];
   const transitiveDependents: string[] = [];
+  const shadowDependents = new Set<string>();
   const byDepth = new Map<number, string[]>();
   let maxDepth = 0;
 
@@ -63,6 +68,9 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
     const current = queue.shift()!;
     const neighbors = Array.from(downstreamByKey.get(current.key) ?? []).sort();
     for (const nextKey of neighbors) {
+      if (shadowPairKeys.has(`${current.key}->${nextKey}`)) {
+        shadowDependents.add(nextKey);
+      }
       if (visited.has(nextKey)) continue;
       visited.add(nextKey);
       const nextDepth = current.depth + 1;
@@ -91,10 +99,33 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   );
 
   const teamNames = new Set<string>();
+  const impactedGoals = new Set<string>();
+  const suggestedOwnerMap = new Map<string, { displayName: string; accountId?: string; teamName?: string }>();
+
   if (input.teamworkGraph?.teamsBySpace) {
     for (const proj of affectedProjects) {
       for (const team of input.teamworkGraph.teamsBySpace[proj] || []) {
-        if (team.displayName) teamNames.add(team.displayName);
+        if (team.displayName) {
+          teamNames.add(team.displayName);
+          for (const member of input.teamworkGraph.teamMembersByTeam?.[team.displayName] || []) {
+            const key = member.accountId || member.displayName;
+            if (!suggestedOwnerMap.has(key)) {
+              suggestedOwnerMap.set(key, {
+                displayName: member.displayName,
+                accountId: member.accountId,
+                teamName: team.displayName,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (input.teamworkGraph?.projectGoals) {
+    for (const proj of affectedProjects) {
+      for (const goal of input.teamworkGraph.projectGoals[proj] || []) {
+        if (goal) impactedGoals.add(goal);
       }
     }
   }
@@ -114,15 +145,22 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
     impactLevel = 'medium';
   }
 
+  const shadowDepList = Array.from(shadowDependents).sort();
+  const goalsList = Array.from(impactedGoals).sort();
+  const suggestedUnblockOwners = Array.from(suggestedOwnerMap.values()).slice(0, 3);
+
   return {
     rootKey,
     ...(rootEpic?.summary ? { rootSummary: rootEpic.summary } : {}),
     projectKey: rootProject,
     directDependents,
     transitiveDependents,
+    ...(shadowDepList.length > 0 ? { shadowDependents: shadowDepList } : {}),
     hopLevels,
     affectedProjects,
     affectedTeams: Array.from(teamNames).sort(),
+    ...(suggestedUnblockOwners.length > 0 ? { suggestedUnblockOwners } : {}),
+    ...(goalsList.length > 0 ? { impactedGoals: goalsList } : {}),
     relatedRiskIds: relatedRisks.map((risk) => risk.id),
     maxDepth,
     impactLevel,

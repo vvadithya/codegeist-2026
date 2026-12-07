@@ -405,4 +405,36 @@ describe('live syncProject and recomputeProject', () => {
     expect(platEpic?.customFields.recentIssueCount).toBe(3);
     expect(platEpic?.customFields.addedAssignees).toBe(0);
   });
+
+  it('fans out Jira issue updates to downstream dependent projects via the merged org graph', async () => {
+    kvRecords.set(
+      cacheKeyFor('graph-edges', 'MOBL'),
+      [
+        {
+          source: { type: 'issue', id: 'MOBL-5', projectKey: 'MOBL' },
+          target: { type: 'issue', id: 'LEO-9', projectKey: 'LEO' },
+          relationship: 'depends_on',
+          createdAt: '2026-12-01T00:00:00Z',
+          origin: 'explicit',
+        },
+      ],
+    );
+    kvRecords.set(cacheKeyFor('jira-epics', 'MOBL'), [
+      { key: 'MOBL-5', summary: 'Checkout', status: 'In Progress', fixVersions: [], updated: '2026-12-06T00:00:00Z', customFields: {} },
+    ]);
+    kvRecords.set('config:projects', ['LEO', 'MOBL']);
+
+    await jiraHandler({
+      webhookEvent: 'jira:issue_updated',
+      timestamp: 999,
+      issue: { id: '900', key: 'LEO-9', fields: {} },
+      changelog: { items: [{ field: 'status', fromString: 'To Do', toString: 'Done' }] },
+    });
+
+    const searchedJqls = jiraMock.mock.calls
+      .filter((call) => String(call[0]).includes('/search/jql'))
+      .map((call) => String((call[1] as { body?: string })?.body || ''));
+    expect(searchedJqls.some((body) => body.includes('LEO'))).toBe(true);
+    expect(searchedJqls.some((body) => body.includes('MOBL'))).toBe(true);
+  });
 });

@@ -59,6 +59,7 @@ export async function setRiskSnapshot(snapshot: RiskSnapshot): Promise<void> {
       summary: snapshot.summary,
       ...(snapshot.readiness !== undefined ? { readiness: snapshot.readiness } : {}),
       ...(snapshot.teamworkGraph !== undefined ? { teamworkGraph: snapshot.teamworkGraph } : {}),
+      ...(snapshot.changeDelta !== undefined ? { changeDelta: snapshot.changeDelta } : {}),
     };
     await entity.set(key, payload);
   } catch (error) {

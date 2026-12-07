@@ -1,3 +1,4 @@
+import { findProjectsImpactedByIssue } from '../../storage/orgGraph';
 import type { JiraIssueUpdatedPayload } from '../../types/ingestion';
 import { recomputeProject } from '../triggers/nightlyRiskRecompute';
 import {
@@ -48,6 +49,18 @@ export async function handler(payload: JiraIssueUpdatedPayload | ForgeJiraEvent)
 
     await invalidateProjectCaches(projectKey, ['jira-epics', 'graph-edges']);
     await recomputeProject(projectKey, { forceFetch: true });
+
+    // Cross-project webhook fan-out: recompute downstream projects waiting on this issue.
+    const impactedProjects = await findProjectsImpactedByIssue(issueKey).catch(() => []);
+    for (const downstreamProject of impactedProjects) {
+      try {
+        await invalidateProjectCaches(downstreamProject, ['jira-epics', 'graph-edges']);
+        await recomputeProject(downstreamProject, { forceFetch: true });
+      } catch (err) {
+        console.warn(`Downstream fan-out recompute failed for ${downstreamProject}:`, err);
+      }
+    }
+
     await markEventProcessed(dedupeKey);
 
     console.log(`Processed Jira update for ${issueKey} (project: ${projectKey})`);

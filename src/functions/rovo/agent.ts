@@ -30,6 +30,7 @@ const categories: Array<[RegExp, RiskCategory]> = [
   [/\bscope creep\b/, 'scope_creep'],
   [/\buntested integrations?\b/, 'untested_integration'],
   [/\b(?:team ownership|ownership gap|unowned space)\b/, 'team_ownership_gap'],
+  [/\b(?:bottleneck|overload|goal|cross[- ]team bottleneck)\b/, 'cross_team_bottleneck'],
 ];
 
 async function buildHelpText(): Promise<string> {
@@ -43,7 +44,7 @@ async function buildHelpText(): Promise<string> {
   return [
     sourceNote,
     '',
-    '- “What’s at risk in ${exampleProject}?” lists the five highest-priority risks.'.replace('${exampleProject}', exampleProject),
+    `- “What’s at risk in ${exampleProject}?” lists the five highest-priority risks.`,
     '- “Can we ship ' + exampleProject + '?” checks the Release Readiness Gate (SHIP / CAUTION / HOLD).',
     '- “Show critical risks” or “Any deployment drift?” filters by severity or category.',
     '- “Explain RISK-001” shows one risk and its source evidence.',

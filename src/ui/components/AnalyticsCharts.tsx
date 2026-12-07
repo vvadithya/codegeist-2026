@@ -40,6 +40,7 @@ const CATEGORY_LABELS: Record<RiskCategory, string> = {
   missing_runbook: 'Missing Runbook',
   scope_creep: 'Scope Creep',
   untested_integration: 'Untested Integration',
+  cross_team_bottleneck: 'Cross-Team Bottleneck',
 };
 
 interface AnalyticsChartsProps {
@@ -137,7 +138,7 @@ export function AnalyticsCharts({ snapshot, history }: AnalyticsChartsProps) {
 
       {categoryData.length > 0 && (
         <HorizontalBarChart
-          title="Risks by Rule Category (R01–R09)"
+          title="Risks by Rule Category (R01–R10)"
           data={categoryData}
           xAccessor="category"
           yAccessor="count"

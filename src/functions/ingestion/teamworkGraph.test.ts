@@ -346,4 +346,87 @@ describe('fetchTeamworkGraphContext', () => {
     expect(ctx.pageOwners['9010']?.displayName).toBe('Bob Builder');
     expect(ctx.linkedPullRequests[0]?.url).toBe('https://github.com/org/repo/pull/77');
   });
+
+  it('enriches active epic assignees with multi-project workload, team members, and Atlassian Goals', async () => {
+    twgMock.mockImplementation(async (query: string) => {
+      if (query.includes('atlassianUserInTeams')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianUserInTeams: {
+                edges: [{ node: { id: 'ari:team/1', displayName: 'Core Platform' } }],
+              },
+            },
+          }),
+        };
+      }
+      if (query.includes('atlassianUserAssignedJiraWorkItems')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianUserAssignedJiraWorkItems: {
+                edges: [
+                  { node: { id: '1', key: 'MOBL-1' } },
+                  { node: { id: '2', key: 'PLAT-4' } },
+                  { node: { id: '3', key: 'LEO-9' } },
+                ],
+              },
+            },
+          }),
+        };
+      }
+      if (query.includes('atlassianUserPullRequests')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianUserPullRequests: {
+                edges: [{ node: { id: 'pr-1', displayName: 'Fix auth' } }],
+              },
+            },
+          }),
+        };
+      }
+      if (query.includes('atlassianUserGoalsAndProjects')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianUserGoalsAndProjects: {
+                edges: [{ node: { id: 'goal-1', name: 'Q4 Zero-Downtime Checkout' } }],
+              },
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ data: {} }) };
+    });
+
+    const ctx = await fetchTeamworkGraphContext({
+      projectKey: 'MOBL',
+      cloudId: 'cloud-1',
+      epics: [
+        {
+          key: 'MOBL-1',
+          summary: 'Checkout',
+          status: 'In Progress',
+          fixVersions: [],
+          assignee: { accountId: 'acc-1', displayName: 'Alice Chen' },
+          updated: '2026-12-06T00:00:00Z',
+          customFields: { issueId: '50100' },
+        },
+      ],
+      pages: [],
+      useUserContext: true,
+    });
+
+    expect(ctx.available).toBe(true);
+    expect(ctx.userWorkload?.['acc-1']?.assignedIssuesCount).toBe(3);
+    expect(ctx.userWorkload?.['acc-1']?.activePrCount).toBe(1);
+    expect(ctx.userWorkload?.['acc-1']?.projects).toEqual(['LEO', 'MOBL', 'PLAT']);
+    expect(ctx.projectGoals?.MOBL).toEqual(['Q4 Zero-Downtime Checkout']);
+    expect(ctx.teamMembersByTeam?.['Core Platform']?.[0]?.displayName).toBe('Alice Chen');
+  });
 });

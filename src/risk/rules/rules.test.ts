@@ -7,6 +7,7 @@ import type {
 } from '../../types';
 import {
   detectBlockedCriticalPath,
+  detectCrossTeamBottleneck,
   detectDeploymentDrift,
   detectMissingRunbook,
   detectOrphanedDependency,
@@ -680,5 +681,45 @@ describe('Additional R01-R09 edge cases', () => {
         now: NOW,
       }),
     ).toHaveLength(0);
+  });
+
+  it('R10 detects multi-project contributor overload and threatened Atlassian Goals via Teamwork Graph', () => {
+    const epics = [
+      makeEpic({ key: 'MOBL-1', assignee: { accountId: 'acc-1', displayName: 'Alice Chen' } }),
+    ];
+    const edges = [makeEdge('MOBL-1', 'PLAT-2', 'depends_on')];
+    const risks = detectCrossTeamBottleneck({
+      projectKey: 'MOBL',
+      epics,
+      graphEdges: edges,
+      teamworkGraph: {
+        available: true,
+        queriedAt: NOW.toISOString(),
+        teamsBySpace: {},
+        spacesByTeam: {},
+        pageOwners: {},
+        linkedDeployments: [],
+        linkedPullRequests: [],
+        userWorkload: {
+          'acc-1': {
+            displayName: 'Alice Chen',
+            accountId: 'acc-1',
+            assignedIssuesCount: 4,
+            activePrCount: 2,
+            projects: ['MOBL', 'PLAT', 'LEO'],
+            teams: ['Core Platform'],
+          },
+        },
+        projectGoals: {
+          MOBL: ['Q4 Mobile Checkout Launch'],
+        },
+      },
+      now: NOW,
+    });
+
+    expect(risks).toHaveLength(2);
+    expect(risks.every((r) => r.category === 'cross_team_bottleneck')).toBe(true);
+    expect(risks.some((r) => r.title.includes('Alice Chen'))).toBe(true);
+    expect(risks.some((r) => r.title.includes('Q4 Mobile Checkout Launch'))).toBe(true);
   });
 });
