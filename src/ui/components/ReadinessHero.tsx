@@ -97,6 +97,14 @@ export function ReadinessHero({
           appearance={readiness.verdict === 'SHIP' ? 'success' : 'default'}
         />
 
+        {readiness.topReasons.length > 0 && (
+          <Text color="color.text.subtle">
+            {readiness.verdict === 'SHIP'
+              ? `Gate status: ${readiness.topReasons[0]}`
+              : `Primary gate blockers: ${readiness.topReasons.slice(0, 2).join(' · ')}`}
+          </Text>
+        )}
+
         <Inline spread="space-between" space="space.200" shouldWrap>
           <Text color="color.text.subtle">
             {snapshot.projectKey} · Computed {computedAt} UTC · Trend: {snapshot.summary.trend} ·{' '}

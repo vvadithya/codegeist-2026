@@ -55,6 +55,7 @@ export interface BlastRadiusResult {
   projectKey: string;
   directDependents: string[];
   transitiveDependents: string[];
+  hopLevels?: Array<{ depth: number; issues: string[] }>;
   affectedProjects: string[];
   affectedTeams: string[];
   relatedRiskIds: string[];

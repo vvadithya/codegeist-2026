@@ -8,6 +8,7 @@ import mockEdges from '../../fixtures/graph-edges.json';
 import mockEpics from '../../fixtures/jira-epics.json';
 import { discoverJiraProjects } from '../functions/ingestion/scheduledFetch';
 import { getCachedSource, isValidBitbucketRepo, isValidIssueKey, normalizeProjectKey } from '../functions/ingestion/shared';
+import { fetchSingleConfluencePageContext } from '../functions/ingestion/teamworkGraph';
 import { handler as createMitigationTaskAction } from '../functions/rovo/createMitigationTask';
 import { recomputeProject } from '../functions/triggers/nightlyRiskRecompute';
 import { analyzeBlastRadius } from '../risk/blastRadius';
@@ -104,7 +105,12 @@ export interface ConfluencePageRiskContext {
   contentId: string;
   status: 'AT_RISK' | 'HEALTHY' | 'UNSYNCED';
   source: SnapshotSource;
+  pageTitle?: string;
+  lastUpdatedAt?: string;
+  daysSinceUpdate?: number;
   pageOwner?: { accountId?: string; displayName: string };
+  owningTeams?: string[];
+  teamworkGraphConnected?: boolean;
   relatedRisks: Risk[];
   linkedEpics: Array<{ key: string; url?: string }>;
   monitoredProjectCount: number;
@@ -687,20 +693,112 @@ export const handler = makeResolver<DashboardFunctions>({
       }
     }
 
+    let pageTitle: string | undefined;
+    let spaceId: string | undefined;
+    let lastUpdatedAt: string | undefined;
+    let daysSinceUpdate: number | undefined;
+    let hasLivePageData = false;
+
+    if (contentId) {
+      try {
+        const userApi = typeof api?.asUser === 'function' ? api.asUser() : undefined;
+        const confluenceRequester =
+          userApi && 'requestConfluence' in userApi
+            ? (userApi as { requestConfluence?: typeof userApi.requestJira }).requestConfluence
+            : undefined;
+        if (typeof confluenceRequester === 'function') {
+          const res = await confluenceRequester.call(
+            userApi,
+            route`/wiki/api/v2/pages/${contentId}`,
+            { headers: { Accept: 'application/json' } },
+          );
+          if (res.ok) {
+            const page = (await res.json()) as {
+              title?: string;
+              spaceId?: string | number;
+              version?: { createdAt?: string };
+            };
+            hasLivePageData = true;
+            if (typeof page.title === 'string' && page.title.trim()) {
+              pageTitle = page.title.trim();
+            }
+            if (page.spaceId !== undefined && page.spaceId !== null) {
+              spaceId = String(page.spaceId).trim() || undefined;
+            }
+            const createdAt = page.version?.createdAt;
+            if (typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt))) {
+              lastUpdatedAt = createdAt;
+              daysSinceUpdate = Math.max(
+                0,
+                Math.floor((Date.now() - Date.parse(createdAt)) / 86_400_000),
+              );
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Confluence live page check failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    let owningTeams: string[] = [];
+    let teamworkGraphConnected = false;
+    if (contentId && hasLivePageData) {
+      try {
+        const cloudId = await extractCloudId(context);
+        const twg = await fetchSingleConfluencePageContext({ contentId, spaceId, cloudId });
+        teamworkGraphConnected = twg.available;
+        if (!pageOwner && twg.pageOwner) {
+          pageOwner = twg.pageOwner;
+        }
+        owningTeams = twg.owningTeams;
+      } catch (err) {
+        console.warn('Confluence TWG context lookup failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    if (!hasLive && hasLivePageData && daysSinceUpdate !== undefined && daysSinceUpdate >= 30) {
+      const staleId = `risk-confluence-stale-${contentId}`;
+      if (!seenRiskIds.has(staleId)) {
+        seenRiskIds.add(staleId);
+        const nowIso = new Date().toISOString();
+        relatedRisks.push({
+          id: staleId,
+          projectKey: 'CONF',
+          title: `Stale Confluence spec (${daysSinceUpdate}d without update)`,
+          description: `"${pageTitle || `Page ${contentId}`}" has not been updated in ${daysSinceUpdate} days. Review ownership and sync with active Jira delivery epics.`,
+          category: 'stale_spec',
+          severity: 'medium',
+          confidence: 85,
+          evidence: [],
+          affectedEpics: [],
+          affectedProjects: [],
+          status: 'open',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    const isLive = hasLive || hasLivePageData;
     const status: ConfluencePageRiskContext['status'] =
-      relatedRisks.length > 0 ? 'AT_RISK' : hasLive ? 'HEALTHY' : 'UNSYNCED';
+      relatedRisks.length > 0 ? 'AT_RISK' : isLive ? 'HEALTHY' : 'UNSYNCED';
 
     return {
       contentId,
       status,
-      source: hasLive ? 'live' : 'sample',
+      source: isLive ? 'live' : 'sample',
+      ...(pageTitle ? { pageTitle } : {}),
+      ...(lastUpdatedAt ? { lastUpdatedAt } : {}),
+      ...(daysSinceUpdate !== undefined ? { daysSinceUpdate } : {}),
       ...(pageOwner ? { pageOwner } : {}),
+      ...(owningTeams.length > 0 ? { owningTeams } : {}),
+      ...(teamworkGraphConnected ? { teamworkGraphConnected } : {}),
       relatedRisks,
       linkedEpics: Array.from(linkedEpicMap.entries()).map(([key, url]) => ({
         key,
         ...(url ? { url } : {}),
       })),
-      monitoredProjectCount: snapshotsToScan.length,
+      monitoredProjectCount: hasLive ? liveSnapshots.length : 0,
     };
   },
 });

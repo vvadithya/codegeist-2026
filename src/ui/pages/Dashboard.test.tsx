@@ -296,12 +296,15 @@ it('renders Readiness Hero, charts, Blast Radius, remediation modals, search, De
   await screen.findByText('Showing 7 of 7 risks');
 
   expect(screen.getByText('Release Readiness: 34/100')).toBeDefined();
+  expect(screen.getByText(/Primary gate blockers:/)).toBeDefined();
 
   // Switch to Analytics & Trends tab -> triggers lazy getDashboardExtras load
   fireEvent.click(screen.getByRole('tab', { name: 'Analytics & Trends' }));
   await screen.findByTestId('line-chart');
   expect(screen.getByTestId('donut-chart')).toBeDefined();
-  expect(screen.getByTestId('hbar-chart')).toBeDefined();
+  expect(screen.getAllByTestId('hbar-chart')).toHaveLength(2);
+  expect(screen.getByText('Visual Dependency Cascade')).toBeDefined();
+  expect(screen.getByText('Hop 1 · Direct')).toBeDefined();
   expect(screen.getByTestId('dynamic-table')).toBeDefined();
 
   // Search filters risk list

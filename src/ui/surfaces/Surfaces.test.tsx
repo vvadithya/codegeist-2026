@@ -64,6 +64,7 @@ vi.mock('@forge/react', () => {
     Stack: ({ children }: Children) => <div>{children}</div>,
     Tag: ({ text }: { text: string }) => <span>{text}</span>,
     TagGroup: ({ children }: Children) => <div>{children}</div>,
+    HorizontalBarChart: ({ title }: { title?: string }) => <div data-testid="hbar-chart">{title}</div>,
     Text: ({ children }: Children) => <p>{children}</p>,
     TextArea: ({ id, value, onChange }: { id?: string; value?: string; onChange?: (e: unknown) => void }) => (
       <textarea id={id} value={value} onChange={(e) => onChange?.(e)} />
@@ -300,5 +301,28 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
     render(<SpecByline />);
     await screen.findByText('SYNC REQUIRED');
     expect(screen.getByText(/Sync a Jira project in Risk Radar/)).toBeDefined();
+  });
+
+  it('renders live Confluence freshness, Teamwork Graph badge, and owning teams in SpecByline', async () => {
+    invoke.mockResolvedValueOnce({
+      contentId: '4242',
+      status: 'HEALTHY',
+      source: 'live',
+      pageTitle: 'Mobile Checkout Architecture',
+      daysSinceUpdate: 2,
+      pageOwner: { displayName: 'Alice Chen' },
+      owningTeams: ['Mobile Core'],
+      teamworkGraphConnected: true,
+      relatedRisks: [],
+      linkedEpics: [],
+      monitoredProjectCount: 0,
+    });
+
+    render(<SpecByline />);
+    await screen.findByText('SPEC UP TO DATE');
+    expect(screen.getByText('Teamwork Graph: Connected')).toBeDefined();
+    expect(screen.getByText('Mobile Checkout Architecture · Updated 2d ago')).toBeDefined();
+    expect(screen.getByText('Mobile Core')).toBeDefined();
+    expect(screen.getByText(/passes live spec freshness checks/)).toBeDefined();
   });
 });

@@ -3,6 +3,7 @@ import {
   Box,
   DynamicTable,
   Heading,
+  HorizontalBarChart,
   Inline,
   Label,
   Lozenge,
@@ -14,6 +15,7 @@ import {
   xcss,
 } from '@forge/react';
 import type { BlastRadiusResult } from '../../types';
+import { IMPACT_CHART_PALETTE } from './chartColors';
 
 const cardStyle = xcss({
   borderColor: 'color.border',
@@ -57,6 +59,29 @@ export function BlastRadiusTab({ targets }: BlastRadiusTabProps) {
   }));
   const active = targets.find((t) => t.rootKey === selectedKey) ?? targets[0];
 
+  const hasDownstream = targets.some((t) => t.transitiveDependents.length > 0);
+  const chartData = targets.map((target) => ({
+    issue: target.rootKey,
+    count: hasDownstream ? target.transitiveDependents.length : target.relatedRiskIds.length,
+    impact: target.impactLevel.toUpperCase(),
+  }));
+
+  const cascadeTiers: Array<{ depth: number; issues: string[] }> =
+    active.hopLevels && active.hopLevels.length > 0
+      ? active.hopLevels
+      : (() => {
+          const tiers: Array<{ depth: number; issues: string[] }> = [];
+          if (active.directDependents.length > 0) {
+            tiers.push({ depth: 1, issues: active.directDependents });
+          }
+          const directSet = new Set(active.directDependents);
+          const deeper = active.transitiveDependents.filter((k) => !directSet.has(k));
+          if (deeper.length > 0) {
+            tiers.push({ depth: 2, issues: deeper });
+          }
+          return tiers;
+        })();
+
   const head = {
     cells: [
       { key: 'root', content: 'Issue / Epic' },
@@ -82,6 +107,21 @@ export function BlastRadiusTab({ targets }: BlastRadiusTabProps) {
 
   return (
     <Stack space="space.250">
+      <HorizontalBarChart
+        title={hasDownstream ? 'Blast Radius Hotspots (Downstream Items)' : 'Epic Risk Hotspots (Correlated Risks)'}
+        subtitle={
+          hasDownstream
+            ? 'Total downstream dependent issues affected if the root item slips'
+            : 'Number of active release risks referencing each epic'
+        }
+        data={chartData}
+        xAccessor="issue"
+        yAccessor="count"
+        colorAccessor="impact"
+        colorPalette={IMPACT_CHART_PALETTE}
+        height={220}
+      />
+
       <Stack space="space.075">
         <Label labelFor="blast-radius-epic">Inspect Epic / Issue Blast Radius</Label>
         <Select
@@ -105,6 +145,49 @@ export function BlastRadiusTab({ targets }: BlastRadiusTabProps) {
               {active.rootKey}{active.rootSummary ? ` · ${active.rootSummary}` : ''}
             </Heading>
           </Inline>
+
+          <Stack space="space.100">
+            <Heading as="h4" size="xsmall">Visual Dependency Cascade</Heading>
+            <Inline space="space.150" alignBlock="center" shouldWrap>
+              <Box xcss={cardStyle}>
+                <Stack space="space.050">
+                  <Lozenge appearance="removed">ROOT BLOCKER</Lozenge>
+                  <TagGroup>
+                    <Tag text={active.rootKey} color="red" />
+                  </TagGroup>
+                </Stack>
+              </Box>
+              {cascadeTiers.length === 0 ? (
+                <Text color="color.text.subtle">No downstream cross-project dependencies detected.</Text>
+              ) : (
+                cascadeTiers.map((tier) => (
+                  <Inline key={tier.depth} space="space.100" alignBlock="center">
+                    <Text>→</Text>
+                    <Box xcss={cardStyle}>
+                      <Stack space="space.050">
+                        <Lozenge appearance={tier.depth === 1 ? 'moved' : 'inprogress'}>
+                          {tier.depth === 1
+                            ? 'Hop 1 · Direct'
+                            : tier.depth === 2
+                              ? 'Hop 2 · Secondary'
+                              : `Hop ${tier.depth} · Deep Cascade`}
+                        </Lozenge>
+                        <TagGroup>
+                          {tier.issues.map((issue) => (
+                            <Tag
+                              key={issue}
+                              text={issue}
+                              color={tier.depth === 1 ? 'orange' : 'blue'}
+                            />
+                          ))}
+                        </TagGroup>
+                      </Stack>
+                    </Box>
+                  </Inline>
+                ))
+              )}
+            </Inline>
+          </Stack>
           <Text>
             Direct dependents ({active.directDependents.length}):{' '}
             {active.directDependents.length > 0 ? active.directDependents.join(', ') : 'None'}

@@ -15,6 +15,13 @@ export const VERDICT_CHART_PALETTE = [
   { key: 'SHIP', value: '#22A06B' },
 ];
 
+export const IMPACT_CHART_PALETTE = [
+  { key: 'CRITICAL', value: '#E2483D' },
+  { key: 'HIGH', value: '#E56910' },
+  { key: 'MEDIUM', value: '#E2A100' },
+  { key: 'LOW', value: '#8590A2' },
+];
+
 export const SEVERITY_CHART_PALETTE = [
   { key: 'Critical', value: '#E2483D' },
   { key: 'High', value: '#E56910' },

@@ -13,6 +13,8 @@ import {
   SectionMessage,
   Spinner,
   Stack,
+  Tag,
+  TagGroup,
   Text,
   xcss,
 } from '@forge/react';
@@ -92,11 +94,23 @@ export function SpecByline() {
           <Lozenge appearance={ctx.source === 'live' ? 'success' : 'default'}>
             {ctx.source === 'live' ? 'Live data' : 'Sample data'}
           </Lozenge>
+          {ctx.teamworkGraphConnected && (
+            <Lozenge appearance="inprogress">Teamwork Graph: Connected</Lozenge>
+          )}
         </Inline>
         <Button appearance="subtle" onClick={() => void loadByline()}>
           Refresh
         </Button>
       </Inline>
+
+      {(ctx.pageTitle || ctx.daysSinceUpdate !== undefined) && (
+        <Text color="color.text.subtle">
+          {ctx.pageTitle || 'Confluence Page'}
+          {ctx.daysSinceUpdate !== undefined
+            ? ` · ${ctx.daysSinceUpdate === 0 ? 'Updated today' : `Updated ${ctx.daysSinceUpdate}d ago`}`
+            : ''}
+        </Text>
+      )}
 
       {ctx.pageOwner && (
         <Text color="color.text.subtle">
@@ -104,11 +118,30 @@ export function SpecByline() {
         </Text>
       )}
 
+      {ctx.owningTeams && ctx.owningTeams.length > 0 && (
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Text color="color.text.subtle">Owning Atlassian Teams:</Text>
+          <TagGroup>
+            {ctx.owningTeams.map((team) => (
+              <Tag key={team} text={team} color="purple" />
+            ))}
+          </TagGroup>
+        </Inline>
+      )}
+
       {ctx.relatedRisks.length === 0 ? (
         <Box xcss={cardStyle}>
           <Text>
             {ctx.status === 'HEALTHY'
-              ? `No stale spec or ownership risks reference this page across ${ctx.monitoredProjectCount} synced projects.`
+              ? ctx.monitoredProjectCount > 0
+                ? `No stale spec or ownership risks reference this page across ${ctx.monitoredProjectCount} synced projects.`
+                : `${ctx.pageTitle || 'This page'} ${
+                    ctx.daysSinceUpdate !== undefined
+                      ? ctx.daysSinceUpdate === 0
+                        ? 'was updated today'
+                        : `was updated ${ctx.daysSinceUpdate}d ago`
+                      : 'was checked live'
+                  } and passes live spec freshness checks.`
               : 'Sync a Jira project in Risk Radar to correlate this Confluence page with active epics.'}
           </Text>
         </Box>

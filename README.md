@@ -3,13 +3,13 @@
 A native Atlassian Forge app for software teams that turns scattered Jira dependencies, Confluence specs, release versions, and Teamwork Graph ownership into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness score—inside Jira, Confluence, Rovo Chat, and IDE coding agents.
 
 [![CI](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml)
-![Tests: 85 passing](https://img.shields.io/badge/Tests-85_passing-2ea44f)
+![Tests: 87 passing](https://img.shields.io/badge/Tests-87_passing-2ea44f)
 ![Forge Lint: 0 warnings](https://img.shields.io/badge/Forge_Lint-0_warnings-2ea44f)
 ![Runs on Atlassian](https://img.shields.io/badge/Runs_on_Atlassian-Eligible-0052CC)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
 > Built for **Codegeist 2026** (*Apps for Software Teams* · *"Build with context. Ship with confidence."*).  
-> Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v3.8.0`
+> Forge App ID: `ari:cloud:ecosystem::app/dea559b2-e6f0-41f6-b50a-a3928c607f86` · Production version: `v3.9.0`
 
 ---
 
@@ -43,13 +43,18 @@ Breakdown by severity, rule category (`R01`–`R09`), and rolling snapshot histo
 
 ![Analytics and Trends](assets/screenshots/02-command-center-analytics.png)
 
+### Visual Blast Radius Cascade (`jira:projectPage` — Blast Radius Tab)
+Impact-colored hotspot bars paired with a step-by-step multi-hop dependency cascade (`ROOT BLOCKER` → `Hop 1` → `Hop 2`, shown live on `LEO-9 → LEO-10 → MOBL-5`) and primary gate blockers right under the Readiness Hero.
+
+![Visual Blast Radius Cascade](assets/screenshots/06-blast-radius-cascade.png)
+
 ### Issue Risk & Blast Radius (`jira:issuePanel`)
 Embedded directly inside any Jira issue (`MOBL-2` shown below) with downstream impact, active risks for that issue, and one-click **Create Task** / **Post Alert** actions.
 
 ![Jira Issue Panel](assets/screenshots/03-issue-panel-blast-radius.png)
 
 ### Confluence Spec Freshness Byline (`confluence:contentBylineItem`)
-Lives right under the Confluence page title to flag when a spec or ADR drifts behind active Jira epics and show the Teamwork Graph page owner.
+Lives right under the Confluence page title to check live page freshness, resolve Teamwork Graph context, and flag **`DRIFT DETECTED`** when specs go stale (`1278d` shown below) or trail active Jira epics.
 
 ![Confluence Spec Freshness Byline](assets/screenshots/04-confluence-spec-byline.png)
 

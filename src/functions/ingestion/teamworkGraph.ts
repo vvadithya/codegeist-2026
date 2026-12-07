@@ -206,6 +206,107 @@ function unwrapNodes<T>(fieldValue: unknown): T[] {
   return [];
 }
 
+function getUserTwgRequester(): TwgRequester | undefined {
+  const userApi = typeof api?.asUser === 'function' ? api.asUser() : undefined;
+  return userApi && 'requestTeamworkGraph' in userApi
+    ? userApi.requestTeamworkGraph.bind(userApi)
+    : undefined;
+}
+
+/**
+ * Fetches Teamwork Graph owner & owning-team context for a single Confluence page.
+ */
+export async function fetchSingleConfluencePageContext(params: {
+  contentId: string;
+  spaceId?: string;
+  cloudId?: string;
+}): Promise<{
+  available: boolean;
+  pageOwner?: { accountId?: string; displayName: string };
+  owningTeams: string[];
+}> {
+  if (!params.cloudId || !params.contentId) {
+    return { available: false, owningTeams: [] };
+  }
+  const requester = getUserTwgRequester();
+  if (!requester) {
+    return { available: false, owningTeams: [] };
+  }
+
+  let available = false;
+  let pageOwner: { accountId?: string; displayName: string } | undefined;
+  const owningTeams: string[] = [];
+
+  const ownerPromise = (async () => {
+    const pageAri = `ari:cloud:confluence:${params.cloudId}:page/${params.contentId}`;
+    let res = await runTwgQuery<{ confluencePageOwners?: unknown }>(
+      requester,
+      PAGE_OWNERS_QUERY,
+      { id: pageAri },
+    );
+    if (!res.ok) {
+      res = await runTwgQuery<{ confluencePageOwners?: unknown }>(
+        requester,
+        PAGE_OWNERS_MINIMAL_QUERY,
+        { id: pageAri },
+      );
+    }
+    if (!res.ok) return;
+    available = true;
+    const owner = unwrapNodes<{
+      id?: string;
+      accountId?: string;
+      displayName?: string;
+      name?: string;
+    }>(res.data?.confluencePageOwners)[0];
+    if (owner && (owner.displayName || owner.name || owner.accountId || owner.id)) {
+      const accountId = owner.accountId || owner.id;
+      pageOwner = {
+        ...(accountId ? { accountId } : {}),
+        displayName: owner.displayName || owner.name || formatAriLabel(String(accountId || 'Owner')),
+      };
+    }
+  })();
+
+  const teamsPromise = (async () => {
+    if (!params.spaceId) return;
+    const spaceAri = `ari:cloud:confluence:${params.cloudId}:space/${params.spaceId}`;
+    let res = await runTwgQuery<{ atlassianTeamsBySpace?: unknown }>(
+      requester,
+      TEAMS_BY_SPACE_QUERY,
+      { spaceAri },
+    );
+    if (!res.ok) {
+      res = await runTwgQuery<{ atlassianTeamsBySpace?: unknown }>(
+        requester,
+        TEAMS_BY_SPACE_MINIMAL_QUERY,
+        { spaceAri },
+      );
+    }
+    if (!res.ok) return;
+    available = true;
+    const rawTeams = unwrapNodes<{
+      teamAri?: string;
+      id?: string;
+      displayName?: string;
+      name?: string;
+    }>(res.data?.atlassianTeamsBySpace);
+    for (const team of rawTeams) {
+      const label = team.displayName || team.name || formatAriLabel(String(team.teamAri || team.id || ''));
+      if (label && !owningTeams.includes(label)) {
+        owningTeams.push(label);
+      }
+    }
+  })();
+
+  await Promise.all([ownerPromise, teamsPromise]);
+  return {
+    available,
+    ...(pageOwner ? { pageOwner } : {}),
+    owningTeams,
+  };
+}
+
 /**
  * Fetches Teamwork Graph organizational context via `api.asUser().requestTeamworkGraph`,
  * falling back to cached KV context during background `asApp()` triggers.
@@ -220,12 +321,7 @@ export async function fetchTeamworkGraphContext(
     return cached ?? emptyTeamworkGraphContext(false);
   }
 
-  const userApi = typeof api?.asUser === 'function' ? api.asUser() : undefined;
-  const requester =
-    userApi && 'requestTeamworkGraph' in userApi
-      ? userApi.requestTeamworkGraph.bind(userApi)
-      : undefined;
-
+  const requester = getUserTwgRequester();
   if (!requester) {
     return cached ?? emptyTeamworkGraphContext(false);
   }

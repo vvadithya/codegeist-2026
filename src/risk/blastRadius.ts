@@ -56,6 +56,7 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
   const queue: Array<{ key: string; depth: number }> = [{ key: rootKey, depth: 0 }];
   const directDependents: string[] = [];
   const transitiveDependents: string[] = [];
+  const byDepth = new Map<number, string[]>();
   let maxDepth = 0;
 
   while (queue.length > 0) {
@@ -70,9 +71,16 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
         directDependents.push(nextKey);
       }
       transitiveDependents.push(nextKey);
+      const tier = byDepth.get(nextDepth) ?? [];
+      tier.push(nextKey);
+      byDepth.set(nextDepth, tier);
       queue.push({ key: nextKey, depth: nextDepth });
     }
   }
+
+  const hopLevels = Array.from(byDepth.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([depth, issues]) => ({ depth, issues }));
 
   const affectedProjects = Array.from(
     new Set(
@@ -112,6 +120,7 @@ export function analyzeBlastRadius(input: BlastRadiusInput): BlastRadiusResult {
     projectKey: rootProject,
     directDependents,
     transitiveDependents,
+    hopLevels,
     affectedProjects,
     affectedTeams: Array.from(teamNames).sort(),
     relatedRiskIds: relatedRisks.map((risk) => risk.id),

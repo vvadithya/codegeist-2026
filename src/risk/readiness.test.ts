@@ -107,6 +107,10 @@ describe('analyzeBlastRadius', () => {
 
     expect(blast.directDependents).toEqual(['PLAT-1']);
     expect(blast.transitiveDependents).toEqual(['PLAT-1', 'MOBL-1', 'MOBL-2']);
+    expect(blast.hopLevels).toEqual([
+      { depth: 1, issues: ['PLAT-1'] },
+      { depth: 2, issues: ['MOBL-1', 'MOBL-2'] },
+    ]);
     expect(blast.affectedProjects).toEqual(['SEC', 'PLAT', 'MOBL']);
     expect(blast.affectedTeams).toEqual(['Mobile Apps', 'Platform Core', 'Security Core']);
     expect(blast.relatedRiskIds).toEqual(['risk-sec']);

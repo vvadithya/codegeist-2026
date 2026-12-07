@@ -7,11 +7,13 @@ import type { BitbucketDeployment, RiskSnapshot } from '../types';
 import { handler, type DashboardSnapshot } from './dashboardResolver';
 import { applyUserRiskActions, dismissRisk } from './dashboardRiskActions';
 
-const { kvRecords, entityRecords, jiraMock, userJiraMock, confluenceMock } = vi.hoisted(() => ({
+const { kvRecords, entityRecords, jiraMock, userJiraMock, userConfluenceMock, userTwgMock, confluenceMock } = vi.hoisted(() => ({
   kvRecords: new Map<string, unknown>(),
   entityRecords: new Map<string, Map<string, unknown>>(),
   jiraMock: vi.fn(),
   userJiraMock: vi.fn(),
+  userConfluenceMock: vi.fn(),
+  userTwgMock: vi.fn(),
   confluenceMock: vi.fn(),
 }));
 
@@ -69,6 +71,8 @@ vi.mock('@forge/api', () => {
     }),
     asUser: () => ({
       requestJira: userJiraMock,
+      requestConfluence: userConfluenceMock,
+      requestTeamworkGraph: userTwgMock,
     }),
     fetch: vi.fn(),
   };
@@ -112,6 +116,8 @@ beforeEach(() => {
   entityRecords.clear();
   jiraMock.mockReset();
   userJiraMock.mockReset();
+  userConfluenceMock.mockReset();
+  userTwgMock.mockReset();
   confluenceMock.mockReset();
 });
 
@@ -496,4 +502,96 @@ it('syncAllProjects prioritizes unsynced configured projects before other discov
 
   const secondBatch = (await invoke('syncAllProjects', 'one')) as { syncedProjects: string[] };
   expect(secondBatch.syncedProjects).toEqual(['CLSD', 'DESIGN', 'EO', 'FAC']);
+});
+
+it('checks live Confluence REST page metadata & Teamwork Graph context when Confluence KVS has no Jira snapshots', async () => {
+  const recentIso = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  userConfluenceMock.mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      id: '4242',
+      title: 'Mobile Checkout Architecture',
+      spaceId: '9001',
+      version: { createdAt: recentIso },
+    }),
+  });
+  userTwgMock.mockImplementation(async (query: string) => {
+    if (query.includes('confluencePageOwners')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            confluencePageOwners: {
+              edges: [{ node: { __typename: 'AtlassianUser', accountId: 'u-1', name: 'Alice Chen' } }],
+            },
+          },
+        }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          atlassianTeamsBySpace: {
+            edges: [{ node: { __typename: 'AtlassianTeam', id: 't-1', displayName: 'Mobile Core' } }],
+          },
+        },
+      }),
+    };
+  });
+
+  const healthyRes = (await handler(
+    {
+      call: { functionKey: 'getConfluencePageRiskContext', payload: { contentId: '4242' } },
+      context: { accountId: 'one', cloudId: 'cloud-123' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as {
+    status: string;
+    source: string;
+    pageTitle?: string;
+    pageOwner?: { displayName: string };
+    owningTeams?: string[];
+    teamworkGraphConnected?: boolean;
+  };
+
+  expect(healthyRes.status).toBe('HEALTHY');
+  expect(healthyRes.source).toBe('live');
+  expect(healthyRes.pageTitle).toBe('Mobile Checkout Architecture');
+  expect(healthyRes.pageOwner?.displayName).toBe('Alice Chen');
+  expect(healthyRes.owningTeams).toEqual(['Mobile Core']);
+  expect(healthyRes.teamworkGraphConnected).toBe(true);
+
+  const staleIso = new Date(Date.now() - 45 * 86_400_000).toISOString();
+  userConfluenceMock.mockResolvedValueOnce({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      id: '4243',
+      title: 'Legacy Payment ADR',
+      spaceId: '9001',
+      version: { createdAt: staleIso },
+    }),
+  });
+
+  const staleRes = (await handler(
+    {
+      call: { functionKey: 'getConfluencePageRiskContext', payload: { contentId: '4243' } },
+      context: { accountId: 'one', cloudId: 'cloud-123' },
+    },
+    { principal: { accountId: 'one' } },
+  )) as {
+    status: string;
+    source: string;
+    daysSinceUpdate?: number;
+    relatedRisks: Array<{ category: string; id: string }>;
+  };
+
+  expect(staleRes.status).toBe('AT_RISK');
+  expect(staleRes.source).toBe('live');
+  expect(staleRes.daysSinceUpdate).toBeGreaterThanOrEqual(45);
+  expect(staleRes.relatedRisks[0].category).toBe('stale_spec');
 });
