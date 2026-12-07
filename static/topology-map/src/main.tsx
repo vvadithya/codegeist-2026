@@ -188,6 +188,43 @@ function App() {
     return map;
   }, [visibleProjects]);
 
+  const edgeBundles = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        sourceProject: string;
+        targetProject: string;
+        edges: TopologyEdgeItem[];
+        explicitCount: number;
+        shadowCount: number;
+      }
+    >();
+
+    for (const edge of data?.edges || []) {
+      if (edge.sourceProject === edge.targetProject) continue;
+      if (!positions.has(edge.sourceProject) || !positions.has(edge.targetProject)) continue;
+
+      const key = `${edge.sourceProject}->${edge.targetProject}`;
+      const existing = groups.get(key) || {
+        key,
+        sourceProject: edge.sourceProject,
+        targetProject: edge.targetProject,
+        edges: [],
+        explicitCount: 0,
+        shadowCount: 0,
+      };
+      existing.edges.push(edge);
+      if (edge.origin === 'shadow') existing.shadowCount += 1;
+      else existing.explicitCount += 1;
+      groups.set(key, existing);
+    }
+
+    return Array.from(groups.values());
+  }, [data?.edges, positions]);
+
+  const bundleKeys = useMemo(() => new Set(edgeBundles.map((b) => b.key)), [edgeBundles]);
+
   async function handlePromoteShadow(edge: TopologyEdgeItem) {
     setBusy(true);
     try {
@@ -352,47 +389,95 @@ function App() {
               </marker>
             </defs>
 
-            {(data?.edges || []).map((edge, idx) => {
-              const from = positions.get(edge.sourceProject);
-              const to = positions.get(edge.targetProject);
-              if (!from || !to || edge.sourceProject === edge.targetProject) return null;
+            {edgeBundles.map((bundle) => {
+              const from = positions.get(bundle.sourceProject);
+              const to = positions.get(bundle.targetProject);
+              if (!from || !to) return null;
 
               const isSimulatedGreen =
-                simulatedClearedProjects.has(edge.sourceProject) ||
-                simulatedClearedProjects.has(edge.targetProject);
+                simulatedClearedProjects.has(bundle.sourceProject) ||
+                simulatedClearedProjects.has(bundle.targetProject);
+              const allShadow = bundle.explicitCount === 0 && bundle.shadowCount > 0;
               const stroke = isSimulatedGreen
                 ? '#22A06B'
-                : edge.origin === 'shadow'
+                : allShadow
                   ? '#6E5DC6'
                   : '#E2483D';
               const marker = isSimulatedGreen
                 ? 'url(#arrow-green)'
-                : edge.origin === 'shadow'
+                : allShadow
                   ? 'url(#arrow-purple)'
                   : 'url(#arrow-red)';
-              const mx = (from.x + to.x) / 2 + ((idx % 2 === 0 ? 1 : -1) * 28);
-              const my = (from.y + to.y) / 2 - 24;
+
+              const dx = to.x - from.x;
+              const dy = to.y - from.y;
+              const dist = Math.hypot(dx, dy) || 1;
+              const ux = dx / dist;
+              const uy = dy / dist;
+              const nx = -uy;
+              const ny = ux;
+
+              const sx = from.x + ux * (nodeRadius + 4);
+              const sy = from.y + uy * (nodeRadius + 4);
+              const ex = to.x - ux * (nodeRadius + 8);
+              const ey = to.y - uy * (nodeRadius + 8);
+
+              const hasReverse = bundleKeys.has(`${bundle.targetProject}->${bundle.sourceProject}`);
+              const curveOffset = hasReverse ? 42 : 24;
+              const cx = (sx + ex) / 2 + nx * curveOffset;
+              const cy = (sy + ey) / 2 + ny * curveOffset;
+              const lx = 0.25 * sx + 0.5 * cx + 0.25 * ex;
+              const ly = 0.25 * sy + 0.5 * cy + 0.25 * ey;
+
+              const labelText =
+                bundle.edges.length === 1
+                  ? `${bundle.edges[0].sourceIssue} → ${bundle.edges[0].targetIssue}`
+                  : bundle.shadowCount === 0
+                    ? `${bundle.explicitCount} blockers`
+                    : bundle.explicitCount === 0
+                      ? `${bundle.shadowCount} shadow`
+                      : `${bundle.explicitCount} blocks · ${bundle.shadowCount} shadow`;
+              const pillWidth = Math.max(64, Math.round(labelText.length * 6.4 + 16));
+              const isSelectedEdge =
+                activeNode &&
+                (bundle.sourceProject === activeNode.projectKey ||
+                  bundle.targetProject === activeNode.projectKey);
 
               return (
-                <g key={edge.id}>
+                <g
+                  key={bundle.key}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => setSelectedProject(bundle.sourceProject)}
+                >
+                  <title>{bundle.edges.map((e) => `${e.sourceIssue} → ${e.targetIssue}`).join('\n')}</title>
                   <path
-                    d={`M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`}
+                    d={`M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={activeNode && (edge.sourceProject === activeNode.projectKey || edge.targetProject === activeNode.projectKey) ? 3 : 2}
-                    strokeDasharray={edge.origin === 'shadow' && !isSimulatedGreen ? '6 4' : undefined}
+                    strokeWidth={isSelectedEdge ? 3 : 2}
+                    strokeDasharray={allShadow && !isSimulatedGreen ? '6 4' : undefined}
                     markerEnd={marker}
-                    opacity={0.9}
+                    opacity={0.92}
+                  />
+                  <rect
+                    x={lx - pillWidth / 2}
+                    y={ly - 9}
+                    width={pillWidth}
+                    height={18}
+                    rx={9}
+                    fill="var(--rr-card)"
+                    stroke={stroke}
+                    strokeWidth={1.2}
                   />
                   <text
-                    x={mx}
-                    y={my}
+                    x={lx}
+                    y={ly + 3.5}
                     fontSize="10"
                     fill={stroke}
                     textAnchor="middle"
                     fontWeight="600"
                   >
-                    {edge.sourceIssue} → {edge.targetIssue}
+                    {labelText}
                   </text>
                 </g>
               );

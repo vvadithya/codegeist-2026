@@ -183,6 +183,7 @@ export interface PortfolioOverview {
   shipCount: number;
   bottlenecks?: OrgBottleneckEntry[];
   shadowDependenciesCount?: number;
+  siteUrl?: string;
 }
 
 export interface SyncAllProjectsResult {
@@ -381,7 +382,37 @@ export type DashboardFunctions = {
   getTopologyData: (payload?: { demoMode?: boolean }) => TopologyDataPayload;
 };
 
-async function buildPortfolioOverview(): Promise<PortfolioOverview> {
+function parseHttpsOrigin(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveOverviewSiteUrl(
+  contextSiteUrl: unknown,
+  snapshots: RiskSnapshot[],
+): string | undefined {
+  const fromContext = parseHttpsOrigin(contextSiteUrl);
+  if (fromContext) return fromContext;
+
+  for (const snapshot of snapshots) {
+    for (const risk of snapshot.risks) {
+      for (const ev of risk.evidence || []) {
+        const origin = parseHttpsOrigin(ev.url);
+        if (origin) return origin;
+      }
+    }
+  }
+  return undefined;
+}
+
+async function buildPortfolioOverview(contextSiteUrl?: unknown): Promise<PortfolioOverview> {
   const [liveSnapshots, discovered, mergedOrg] = await Promise.all([
     getAllRiskSnapshots(),
     discoverJiraProjects().catch(() => []),
@@ -434,6 +465,7 @@ async function buildPortfolioOverview(): Promise<PortfolioOverview> {
       ? await computeOrgBottlenecks(liveSnapshots, mergedOrg.graphEdges).catch(() => [])
       : [];
   const shadowDependenciesCount = mergedOrg.graphEdges.filter((e) => e.origin === 'shadow').length;
+  const siteUrl = resolveOverviewSiteUrl(contextSiteUrl, liveSnapshots);
 
   return {
     projects,
@@ -444,6 +476,7 @@ async function buildPortfolioOverview(): Promise<PortfolioOverview> {
     shipCount: projects.filter((p) => p.readiness.verdict === 'SHIP').length,
     bottlenecks,
     shadowDependenciesCount,
+    siteUrl,
   };
 }
 
@@ -738,7 +771,8 @@ export const handler = makeResolver<DashboardFunctions>({
   },
   getPortfolioOverview: async ({ context }) => {
     requireAccountId(context.accountId);
-    return buildPortfolioOverview();
+    const contextSiteUrl = (context as { siteUrl?: string } | undefined)?.siteUrl;
+    return buildPortfolioOverview(contextSiteUrl);
   },
   syncAllProjects: async ({ context, payload }) => {
     requireAccountId(context.accountId);
@@ -801,7 +835,7 @@ export const handler = makeResolver<DashboardFunctions>({
       }
     }
 
-    const overview = await buildPortfolioOverview();
+    const overview = await buildPortfolioOverview((context as { siteUrl?: string } | undefined)?.siteUrl);
     return { syncedProjects, failedProjects, overview };
   },
   getIssueRiskContext: async ({ context, payload }) => {

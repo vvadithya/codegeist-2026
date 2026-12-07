@@ -87,6 +87,10 @@ export function ReadinessGadget() {
     value: p.projectKey,
     label: `${p.projectKey} (${p.readiness.verdict} · ${p.readiness.score}/100)`,
   }));
+  const safeSiteUrl =
+    overview.siteUrl && /^https:\/\//i.test(overview.siteUrl)
+      ? overview.siteUrl.replace(/\/+$/, '')
+      : '';
 
   return (
     <Stack space="space.200">
@@ -144,9 +148,18 @@ export function ReadinessGadget() {
             Teamwork Graph Teams: {active.teams.join(', ')}
           </Text>
         )}
-        <Link href="https://developer.atlassian.com" openNewTab>
-          Open Risk Radar in project sidebar for full remediation
-        </Link>
+        {safeSiteUrl ? (
+          <Link
+            href={`${safeSiteUrl}/browse/${encodeURIComponent(active.projectKey)}`}
+            openNewTab
+          >
+            Open {active.projectKey} in Jira for full Risk Radar remediation
+          </Link>
+        ) : (
+          <Text color="color.text.subtle">
+            Open Risk Radar in the {active.projectKey} project sidebar for full remediation.
+          </Text>
+        )}
       </Stack>
     </Stack>
   );

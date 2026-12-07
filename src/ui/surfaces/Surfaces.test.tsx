@@ -201,14 +201,33 @@ describe('Additional 4 Native Atlassian Surfaces', () => {
   });
 
   it('renders ReadinessGadget and allows switching between monitored projects', async () => {
-    invoke.mockResolvedValue(mockOverview);
+    invoke.mockResolvedValue({ ...mockOverview, siteUrl: 'https://one-atlas-glbw.atlassian.net' });
 
     render(<ReadinessGadget />);
     await screen.findByText('MOBL Readiness: 48/100');
     expect(screen.getByText('Teamwork Graph Teams: Mobile Apps')).toBeDefined();
+    const initialLink = screen.getByRole('link', {
+      name: 'Open MOBL in Jira for full Risk Radar remediation',
+    });
+    expect(initialLink.getAttribute('href')).toBe('https://one-atlas-glbw.atlassian.net/browse/MOBL');
 
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'PLAT' } });
     await waitFor(() => expect(screen.getByText('PLAT Readiness: 85/100')).toBeDefined());
+    const switchedLink = screen.getByRole('link', {
+      name: 'Open PLAT in Jira for full Risk Radar remediation',
+    });
+    expect(switchedLink.getAttribute('href')).toBe('https://one-atlas-glbw.atlassian.net/browse/PLAT');
+  });
+
+  it('renders plain guidance text in ReadinessGadget when siteUrl is absent without leaking placeholder links', async () => {
+    invoke.mockResolvedValue({ ...mockOverview, siteUrl: undefined });
+
+    render(<ReadinessGadget />);
+    await screen.findByText('MOBL Readiness: 48/100');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(
+      screen.getByText('Open Risk Radar in the MOBL project sidebar for full remediation.'),
+    ).toBeDefined();
   });
 
   it('renders SpecByline for both AT_RISK drifting specs and HEALTHY specs', async () => {
