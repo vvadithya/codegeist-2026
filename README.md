@@ -1,7 +1,7 @@
 ![Cross-Project Risk Radar](assets/diagrams/hero-showcase.png)
 
 # Cross-Project Risk Radar
-
+Link to the demo video: https://www.youtube.com/watch?v=rhzQV9mkoIg
 A native Atlassian Forge app for software teams that turns scattered Jira dependencies (explicit and hidden "shadow" references), Confluence specs, Teamwork Graph ownership/goals, and release versions into a deterministic `SHIP` / `CAUTION` / `HOLD` readiness gate, counterfactual **Path to Green** simulator, and tamper-evident release governance engine—inside Jira, Confluence, Jira Automation, Rovo Chat, and IDE coding agents.
 
 [![CI](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml/badge.svg)](https://github.com/vvadithya/codegeist-2026/actions/workflows/ci.yml)
